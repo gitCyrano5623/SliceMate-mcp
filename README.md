@@ -50,9 +50,10 @@ Both JSON files start with an `_about` section that explains their fields. JSON 
 ## Requirements
 
 - Windows 10/11, 64-bit; PrusaSlicer 2.9.x (FFF printer).
+- Python 3.11 or newer, 64-bit (tested with 3.14). You don't have to install it yourself: uv uses an installed version or downloads a suitable one.
 - [uv](https://docs.astral.sh/uv/) installed (tested with 0.13.10). The dependencies are declared in the script header (PEP 723), and uv installs them on first start:
   - `mcp>=1.2,<2`: mcp 2.x removed `FastMCP`.
-  - winrt packages for Windows OCR, which is built into Windows. An OCR language must be installed; English or German both work.
+  - `winrt-runtime`, `winrt-Windows.Foundation`, `winrt-Windows.Foundation.Collections`, `winrt-Windows.Media.Ocr`, `winrt-Windows.Graphics.Imaging`, `winrt-Windows.Storage.Streams`, `winrt-Windows.Globalization`: access to Windows OCR, which is built into Windows. An OCR language must be installed; English or German both work.
 - Optional, only for `printer_camera`: ffmpeg (tested with 9.1, `winget install Gyan.FFmpeg`). Found on PATH or in the WinGet folder.
 
 ## Claude app configuration
