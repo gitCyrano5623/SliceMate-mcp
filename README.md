@@ -19,7 +19,7 @@ Tested with PrusaSlicer 2.9.7 and 2.9.8 (FFF, Prusa CORE One+) on Windows 11, on
 3. In Claude Desktop: Settings > Extensions > Advanced settings > Install Extension, choose the file. The first start downloads the dependencies and can take a minute.
 4. Open a project in PrusaSlicer and ask Claude, for example: "Which settings differ from my preset?"
 
-Your files (snapshots, recipes, `prusalink.json` ...) are then in the folder `SliceMate` in your user folder and stay there when you update. Use either the bundle or the manual setup below, not both.
+Your files (snapshots, recipes, `prusalink.json` ...) are then in the folder `SliceMate` in your user folder and stay there when you update. Use either the bundle or the manual setup below, not both. The bundle is new in v2.4.0: if it does not start, use the manual setup and please open an issue.
 
 **Manual setup:**
 
@@ -352,7 +352,7 @@ Then set `MANUAL_VERSION` in `slicemate_mcp.py` and run the tests. `build_manual
 
 ## Building the bundle
 
-The bundle needs only these files, copied into an empty folder: `mcpb/manifest.json`, `mcpb/pyproject.toml`, `slicemate_mcp.py`, `prusaslicer_manual.json`, `settings_index.json`, `README.md`, `LICENSE` and `recipes/sofa-riser-strong.json`. Then:
+Pushing a version tag (`v2.4.0`) builds the bundle and publishes the release (`.github/workflows/release.yml`). By hand: the bundle needs only these files, copied into an empty folder: `mcpb/manifest.json`, `mcpb/pyproject.toml`, `slicemate_mcp.py`, `prusaslicer_manual.json`, `settings_index.json`, `README.md`, `LICENSE` and `recipes/sofa-riser-strong.json`. Then:
 
 ```powershell
 npx @anthropic-ai/mcpb validate <folder>\manifest.json
