@@ -6,7 +6,7 @@ A local MCP server that lets Claude read and change settings **live in the proje
 - The real mouse and keyboard focus are never touched.
 - Every change is read back. Greyed-out and G-code fields are refused. PrusaSlicer dialogs are never answered by the MCP.
 
-Tested with PrusaSlicer 2.9.7 and 2.9.8 (FFF, Prusa CORE One+) on Windows 11, on monitors with 144 and 216 DPI, including a monitor left of the primary one. Other printers and Windows setups are untested.
+Tested with PrusaSlicer 2.9.7 and 2.9.8 (FFF, Prusa CORE One+) on Windows 11, on monitors with 144 and 216 DPI. Other printers and Windows setups are untested.
 
 > **Unofficial community project.** Not affiliated with or endorsed by Prusa Research or Anthropic. PrusaSlicer, PrusaLink, Printables and CORE One belong to Prusa Research, Claude belongs to Anthropic. The code was written with Claude. Use it at your own risk, and stay near the printer when you start a print through it.
 
