@@ -9,8 +9,8 @@ SliceMate-mcp (formerly PrusaSlicer Live MCP) is a local Model Context Protocol 
 | Item | Value |
 | --- | --- |
 | Version | 2.3.0 |
-| Target | PrusaSlicer 2.9.x (tested with 2.9.7 and 2.9.8), FFF printers, Windows 10/11 64-bit |
-| Tested on | Prusa CORE One+ profile, Windows 11, monitors at 216 DPI (5K) and 144 DPI, second monitor left of the primary (negative coordinates) |
+| Target | PrusaSlicer 2.9.8, FFF printers, Windows 11 26H2 64-bit |
+| Tested on | Prusa CORE One+ profile, PrusaSlicer 2.9.7 and 2.9.8, Windows 11 26H2, monitors at 216 DPI (5K) and 144 DPI. Other setups may work but are untested |
 | Transport | MCP over stdio, started by the Claude desktop app via `uv run` |
 | Size | One Python file, 2 JSON data files, test suite, manual builder |
 
@@ -846,12 +846,12 @@ The folder is created on the first `snapshot_save`. Files are only written by th
 
 ## 7. Technical dependencies
 
-The server needs Windows, a running PrusaSlicer 2.9.x and uv; uv installs the Python packages on first start from the PEP 723 header in the script. Versions below are the ones verified on the target PC.
+The server needs Windows 11 26H2, a running PrusaSlicer 2.9.8 and uv; uv installs the Python packages on first start from the PEP 723 header in the script. Versions below are the ones verified on the target PC.
 
 | Component | Requirement | Verified version | Purpose |
 | --- | --- | --- | --- |
-| Operating system | Windows 10/11, 64-bit | Windows 11 Pro build 26300 | Win32 API, Windows OCR |
-| PrusaSlicer | 2.9.x, FFF printer, wxWidgets GUI | 2.9.7 | The application being controlled |
+| Operating system | Windows 11 26H2, 64-bit | Windows 11 Pro 26H2 (build 26300) | Win32 API, Windows OCR |
+| PrusaSlicer | 2.9.8, FFF printer, wxWidgets GUI | 2.9.7, 2.9.8 | The application being controlled |
 | uv | any current release | 0.13.10 | Runs the script, resolves dependencies, caches environments |
 | Python | ≥ 3.11 (`requires-python`) | 3.13.17 (chosen by uv) | Runtime |
 | `mcp` | ≥ 1.2, < 2 | 1.25.0 | FastMCP server, stdio transport (2.x removed `mcp.server.fastmcp`) |
