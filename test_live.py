@@ -1,6 +1,6 @@
 """
 SYNOPSIS
-    test_live.py v2.3.1 - test suite for slicemate_mcp.py
+    test_live.py v2.4.0 - test suite for slicemate_mcp.py
 
 WHAT IT TESTS
     Part 1, offline (no PrusaSlicer needed): name matching for OCR text (norm, similar), value
@@ -166,6 +166,7 @@ def offline():
     run("series offline", offline_series)
     run("project open offline", offline_project_open)
     run("cost offline", offline_cost)
+    run("data folder offline", offline_data_dir)
     run("cleanup offline", offline_cleanup)
     run("plate offline", offline_plate)
     run("object rows offline", offline_object_rows)
@@ -1405,6 +1406,36 @@ def offline_cost():
         check("cost: no time estimate refused", False)
     except ValueError:
         check("cost: no time estimate refused", True)
+
+
+def offline_data_dir():
+    """2.4.0: SLICEMATE_DATA moves all user files, starts with the included index and recipes and
+    never overwrites; without it everything stays next to the script."""
+    import json, os, subprocess, tempfile
+    d = os.path.join(tempfile.mkdtemp(), "SliceMate data")
+    code = ("import json, slicemate_mcp as m; names = ['INDEX_FILE', 'PRUSALINK_FILE', 'LAYER_DIR', 'PROFILE_DIR', 'SLICE_DIR', "
+            "'MODEL_DIR', 'CALIB_DIR', 'SPOOL_FILE', 'PRINTABLES_DIR', 'SNAP_DIR', 'PRESET_CACHE', 'BACKUP_DIR', 'FEEDBACK_FILE', "
+            "'SHOT_DIR', 'RECIPE_DIR']; print(json.dumps([[str(getattr(m, n)) for n in names], str(m.MANUAL_FILE), str(m.APP_DIR), "
+            "[r['name'] for r in m.Slicer.recipe_list()]]))")
+
+    def run_with(value):
+        """Import the server in a fresh process with SLICEMATE_DATA = value (None = not set)."""
+        env = {k: v for k, v in os.environ.items() if k not in ("SLICEMATE_DATA", "PRUSALINK_CONFIG")}
+        if value is not None:
+            env["SLICEMATE_DATA"] = value
+        o = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL,
+                           cwd=os.path.dirname(os.path.abspath(m.__file__)))
+        return json.loads(o.stdout) if o.returncode == 0 else o.stderr
+    r = run_with(d)
+    check("data folder: all user files there, manual stays with the program", isinstance(r, list)
+          and all(p.startswith(d) for p in r[0]) and not r[1].startswith(d), r)
+    check("data folder: starts with the included index and recipe", os.path.isfile(os.path.join(d, "settings_index.json"))
+          and "sofa-riser-strong" in r[3], r)
+    open(os.path.join(d, "settings_index.json"), "w").write("mine")
+    run_with(d)
+    check("data folder: existing files are never overwritten", open(os.path.join(d, "settings_index.json")).read() == "mine")
+    r = run_with(None)
+    check("data folder: default is next to the script", isinstance(r, list) and all(p.startswith(r[2]) for p in r[0]), r)
 
 
 def offline_cleanup():

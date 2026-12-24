@@ -1,0 +1,392 @@
+{
+  "manifest_version": "0.4",
+  "name": "slicemate-mcp",
+  "display_name": "SliceMate for PrusaSlicer",
+  "version": "2.4.0",
+  "description": "Read and change settings live in the project open in PrusaSlicer (unofficial, Windows only)",
+  "long_description": "SliceMate lets Claude read and change settings live in the project currently open in PrusaSlicer 2.9.8 on Windows 11. It can compare variants, explain settings, check G-code for risks, and save and restore snapshots of all settings.\n\nPrinter control is optional and off by default. Your files are kept in the folder `SliceMate` in your user folder.\n\nUnofficial community project, not affiliated with Prusa Research or Anthropic. Do not use it together with a manual SliceMate setup.",
+  "author": {
+    "name": "gitCyrano5623",
+    "url": "https://github.com/gitCyrano5623"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/gitCyrano5623/SliceMate-mcp.git"
+  },
+  "homepage": "https://github.com/gitCyrano5623/SliceMate-mcp",
+  "documentation": "https://github.com/gitCyrano5623/SliceMate-mcp#readme",
+  "support": "https://github.com/gitCyrano5623/SliceMate-mcp/issues",
+  "server": {
+    "type": "uv",
+    "entry_point": "slicemate_mcp.py",
+    "mcp_config": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--directory",
+        "${__dirname}",
+        "slicemate_mcp.py"
+      ],
+      "env": {
+        "SLICEMATE_DATA": "${HOME}/SliceMate"
+      }
+    }
+  },
+  "tools": [
+    {
+      "name": "prusaslicer_status",
+      "description": "Is PrusaSlicer open? Project name, unsaved-changes flag, page shown, version check"
+    },
+    {
+      "name": "prusaslicer_start",
+      "description": "Start PrusaSlicer ONLY when the user's current task needs it (changing or reading settings, slicing, preview, objects) and it is not running"
+    },
+    {
+      "name": "list_pages",
+      "description": "List the pages of a settings tab (print, filament, printer)"
+    },
+    {
+      "name": "list_page_settings",
+      "description": "Read all settings (key, type, value, enabled) on the shown page, optionally switching tab/page first"
+    },
+    {
+      "name": "get_setting",
+      "description": "Read one setting by its PrusaSlicer key (e.g. fill_density): value, page, enabled (greyed out?)"
+    },
+    {
+      "name": "set_setting",
+      "description": "Set one setting live in the open project, then read it back. value as shown in the GUI: '100%', '0.5', 'Gyroid', 'on'/'off'. dry_run=True only reports"
+    },
+    {
+      "name": "set_settings",
+      "description": "Set several settings live (key -> value), each verified by read-back"
+    },
+    {
+      "name": "rebuild_index",
+      "description": "Rebuild the settings index (where each setting lives: tab + page)"
+    },
+    {
+      "name": "where_is",
+      "description": "Look up in the index on which tab/page a setting lives (no switching in PrusaSlicer)"
+    },
+    {
+      "name": "explain_setting",
+      "description": "Reference for one setting (PrusaSlicer 2.9.8): label, description, unit, range, allowed values, built-in default, tab/page, enabled_when + controlled_by + affects (dependencies), warning dialogs..."
+    },
+    {
+      "name": "search_settings",
+      "description": "Find settings by words (key, label, description, notes), e.g. 'seam', 'bridge fan', 'retraction'"
+    },
+    {
+      "name": "manual_rules",
+      "description": "General rules and all warning dialogs PrusaSlicer 2.9.8 shows for invalid combinations"
+    },
+    {
+      "name": "list_menu",
+      "description": "List PrusaSlicer's menu bar entries (path like 'View/Top', enabled, checked)"
+    },
+    {
+      "name": "run_menu",
+      "description": "Run a menu command, e.g. 'View/Top', 'Window/Print Settings Tab', 'File/Export/Export G-code'. View/tab/info commands run directly"
+    },
+    {
+      "name": "list_presets",
+      "description": "List the presets offered in a tab's preset list (print, filament, printer)"
+    },
+    {
+      "name": "select_preset",
+      "description": "Select a preset (print, filament or printer) in the open project, then verify"
+    },
+    {
+      "name": "gcode_layer_image",
+      "description": "Picture of ONE layer of a G-code (newest export by default) drawn from the toolpaths, seen from above, coloured like PrusaSlicer's preview (outer wall orange, inner yellow, infill dark red, solid..."
+    },
+    {
+      "name": "screenshot",
+      "description": "Picture of PrusaSlicer, taken in the background (no focus change): view = '3d' (Plater 3D view), 'preview' (sliced layer preview, slices first if needed), 'window' (whole window) or 'current'. Use..."
+    },
+    {
+      "name": "compare_variants",
+      "description": "Compare setting variants by slicing each: print time, filament (g, m), cost, and with power_w also energy and electricity cost (price_kwh default"
+    },
+    {
+      "name": "printer_status",
+      "description": "Live status of the printer via PrusaLink on the local network (read only): state, nozzle / bed / chamber temperatures, Z, speed, fans, job progress, remaining time, file"
+    },
+    {
+      "name": "printer_files",
+      "description": "List files and folders on the printer's storage (USB) via PrusaLink, newest first; query filters by name. 'path' of an item = the printer's short name, used for start / delete"
+    },
+    {
+      "name": "printer_upload_status",
+      "description": "State of printer uploads started by printer_upload (uploading / done / failed, duration, KB/s, HTTP status)"
+    },
+    {
+      "name": "printer_upload",
+      "description": "Upload a G-code file to the printer via PrusaLink. file=None takes the newest .bgcode/.gcode from PrusaSlicer's last export folder. start=True prints it right away"
+    },
+    {
+      "name": "printer_control",
+      "description": "Printer job control via PrusaLink: start (file on the printer), pause, resume, stop (current job), delete (file on the printer)"
+    },
+    {
+      "name": "printer_camera",
+      "description": "Picture from the printer camera (Prusa Buddy3D, RTSP) as PNG: one frame, taken in about 2-4 s, also saved as screenshots/camera.png"
+    },
+    {
+      "name": "gcode_risk_report",
+      "description": "Risk check of an exported ASCII G-code BEFORE printing (read only, no GUI): volumetric flow above the filament limit, feedrates / accelerations above the machine limits, warping (ASA / ABS / PC /..."
+    },
+    {
+      "name": "gcode_toolpath_metrics",
+      "description": "Where the print time and material go, from an exported ASCII G-code (read only, no GUI): per feature (perimeters, infill, bridges, support, travel, retracts, start / end G-code) the path length..."
+    },
+    {
+      "name": "gcode_postprocess",
+      "description": "Insert a pause (M601), filament change (M600) or temperature change into an exported ASCII G-code file, before a given layer (\"layer\": n) or above a height (\"z\": mm, the part is complete up to..."
+    },
+    {
+      "name": "printer_wait",
+      "description": "Watch the printer via PrusaLink: returns when its state changes (until='change') or the job ends (until='finished': FINISHED, STOPPED, ERROR, ATTENTION), or after timeout_s (max 1800)"
+    },
+    {
+      "name": "project_backup",
+      "description": "Backup before larger changes: copies the saved .3mf to backups/<name>_<time>.3mf and saves a settings snapshot (also holds unsaved values). save_first=True saves the project first, which..."
+    },
+    {
+      "name": "backup_list",
+      "description": "List project backups (backups/*.3mf), newest first"
+    },
+    {
+      "name": "self_check",
+      "description": "Check all GUI assumptions of the MCP (version, index, tabs, page trees, tooltips, preset fields, checkbox / choice detection, menu, mode, OCR, slice button, dialogs)"
+    },
+    {
+      "name": "print_feedback_save",
+      "description": "Record the result of a print (ratings 1-5: overall, adhesion, strength, surface; issues like 'stringing', 'warping'; notes) together with the open project's presets and key settings"
+    },
+    {
+      "name": "print_feedback_list",
+      "description": "Saved print results, newest first; query filters by any text (material, project, issue)"
+    },
+    {
+      "name": "slice_file",
+      "description": "Slice a model file (.stl / .3mf / .obj / .step) WITHOUT the GUI, with PrusaSlicer's own CLI in an isolated data folder (the running PrusaSlicer and the open project are not touched). config = an..."
+    },
+    {
+      "name": "gcode_verify",
+      "description": "Does a G-code (newest export by default) really contain these settings? expected in GUI notation as for set_settings ({\"fill_density\": \"20%\", \"seam_position\": \"Rear\"}), compared with the file's..."
+    },
+    {
+      "name": "print_preflight",
+      "description": "Checks before printing a file (read only, nothing is sent to print): printer idle, filament set on the printer = the file's filament type, printer nozzle = the file's nozzle, risk report of..."
+    },
+    {
+      "name": "printables_search",
+      "description": "Search 3D models on Printables.com (unofficial web API, read only): name, link, author, likes, downloads, makes, rating, license, category, tags, image, paid / club flags. ordering = best_match /..."
+    },
+    {
+      "name": "printables_model",
+      "description": "Details of one Printables model (id or link, read only): summary, description text, files with size (STL / G-code / SLA / other), print data (time, pieces, weight, nozzles, layer heights..."
+    },
+    {
+      "name": "printables_download",
+      "description": "Download files of a FREE Printables model (default: all STL files; files = names or ids) into downloads/printables/<id>-<name>/. Without confirm only the plan (files, sizes, license): show it and..."
+    },
+    {
+      "name": "plate_build",
+      "description": "Put several models and copies on one bed WITHOUT the GUI: models = [\"a.stl\", {\"file\": \"b.stl\", \"copies\": 3}] (.stl / .3mf), arranged by the MCP (rows, spacing mm, centred, checked against the bed..."
+    },
+    {
+      "name": "slice_file_status",
+      "description": "State of slice_file jobs (running / done / failed, output, estimates); read only"
+    },
+    {
+      "name": "filament_search",
+      "description": "Filament database from PrusaSlicer's own profiles (vendor bundles + the user's filament presets, read only, no GUI): temperatures (nozzle, bed, first layer, chamber), max volumetric speed..."
+    },
+    {
+      "name": "profile_recommend",
+      "description": "Recommendation by purpose (strong, outdoor, flexible, visual, draft, vase, speed; free text is matched): material with the reason and your installed filament presets of that type, the print preset..."
+    },
+    {
+      "name": "inspect_print_file",
+      "description": "What is in a print file before it goes to the printer (read only, no GUI): for an ASCII .gcode the PrusaSlicer version and export time, printer / print / filament presets, key settings (layer..."
+    },
+    {
+      "name": "ini_profile",
+      "description": "Write a complete PrusaSlicer config file profiles/<name>.ini (not a preset, nothing is loaded): base = an exported .gcode, a saved .3mf or an .ini (None = newest export; 'project' = the saved .3mf..."
+    },
+    {
+      "name": "ini_profile_list",
+      "description": "Generated .ini files in profiles/ (newest first), read only"
+    },
+    {
+      "name": "diagnose_print",
+      "description": "Diagnose a print defect (stringing, warping, poor_adhesion, under_extrusion, over_extrusion, elephant_foot, sagging_bridges, curling_overhangs, zits_blobs, top_surface_gaps, ringing, weak_layers..."
+    },
+    {
+      "name": "object_overrides",
+      "description": "Per-object setting overrides as PrusaSlicer shows them NOW (includes unsaved changes): object list rows with level and kind, and per object the settings groups with their values"
+    },
+    {
+      "name": "object_setting_set",
+      "description": "Change an EXISTING per-object override live (object_index 0-based as in object_overrides), verified by read-back"
+    },
+    {
+      "name": "object_setting_remove",
+      "description": "Remove a per-object override so the object uses the global value again"
+    },
+    {
+      "name": "object_settings",
+      "description": "Per-object / per-part / per-layer-range setting overrides of the open project (its saved .3mf) or of a given .3mf file, each with the global value and label"
+    },
+    {
+      "name": "mesh_analysis",
+      "description": "Analyse the models of the open project (from its saved .3mf, read only): size, volume, surface, bed contact area, overhang area and share (vs. the support threshold), estimated support volume..."
+    },
+    {
+      "name": "print_cost",
+      "description": "Cost of one print from a G-code (newest export by default), read only: filament (grams x the profile's cost per kg) + electricity (average power x estimated print time x price per kWh). price_kwh..."
+    },
+    {
+      "name": "layer_ranges_project",
+      "description": "Height ranges and / or a variable layer height profile for one object, written into a NEW COPY of the project .3mf (default: the open project's saved file) in slices/; the open project is never..."
+    },
+    {
+      "name": "project_edit",
+      "description": "Paint supports / seam / fuzzy skin, change project settings and ADD per-object settings, all written into a NEW COPY of the project .3mf (default: the open project's SAVED file) in slices/; the..."
+    },
+    {
+      "name": "model_image",
+      "description": "Picture of a model without the GUI (.stl / project .3mf, default the open project's SAVED .3mf): view = iso | iso_back | front | back | left | right | top | bottom, one object or all"
+    },
+    {
+      "name": "model_cut",
+      "description": "Cut a model into pieces (e.g. too big for the bed) with planes across axis x / y / z"
+    },
+    {
+      "name": "model_split",
+      "description": "Split a model into its unconnected bodies (biggest first), one new STL each in models/<name>_split_<time>/; plate=true also packs them into a project .3mf. file = .stl / .3mf, default the open..."
+    },
+    {
+      "name": "spool_save",
+      "description": "Add a filament spool (name; 1000 g full unless full_g is given) or change one (spool = id or name). profile = PrusaSlicer filament preset: fills material and empty spool weight"
+    },
+    {
+      "name": "spool_list",
+      "description": "Tracked filament spools with remaining grams, the loaded one first; query filters by words"
+    },
+    {
+      "name": "spool_check",
+      "description": "Is the filament enough? Compares prints x the G-code's weight (newest export by default, or grams) with a spool (default: the loaded one) incl. a reserve; also how many prints are possible"
+    },
+    {
+      "name": "spool_use",
+      "description": "Deduct FINISHED prints from a spool (default: loaded spool, newest export; or grams)"
+    },
+    {
+      "name": "filament_preset_create",
+      "description": "Create a NEW filament preset in PrusaSlicer: complete copy of base (user or system preset, exact name, see filament_search) with changes in GUI notation, e.g. {\"temperature\": \"225\"..."
+    },
+    {
+      "name": "project_open",
+      "description": "Open a project copy written by SliceMate (project_edit, layer_ranges_project, plate_build, model_cut plate, backups) in a NEW PrusaSlicer window; the open project stays untouched, saved or not"
+    },
+    {
+      "name": "prusaslicer_window",
+      "description": "List the open PrusaSlicer windows, or choose the one all tools work with (words of its title, or pid)"
+    },
+    {
+      "name": "calibration_build",
+      "description": "Ready-to-print calibration G-code for the user's filament and nozzle (settings from the newest export, or config). kind = max_flow (tower, flow rises per step; default 15-35 mm3/s in 2.5 steps..."
+    },
+    {
+      "name": "calibration_read",
+      "description": "Turn a printed calibration test (default: the newest) into settings. max_flow: z = height in mm where the wall starts to look bad (omit if all is good) -> recommended limit with safety margin...."
+    },
+    {
+      "name": "series_plan",
+      "description": "Plan a series: plates needed, start and end times, filament, deadline in time or not (then: which print time per plate would be needed)"
+    },
+    {
+      "name": "printability_check",
+      "description": "Thin walls and small features before slicing (read only, pure Python on the mesh): walls thinner than the nozzle (high: may be dropped) or than 2 x nozzle (medium: one line per side, weak), small..."
+    },
+    {
+      "name": "orientation_suggest",
+      "description": "Rank orientations of an object (current, 6 faces down, largest flat face down) by estimated support volume, height and bed contact. apply=true + confirm=true rotates the selected object in..."
+    },
+    {
+      "name": "object_transform",
+      "description": "Move, scale or resize an object on the plate via PrusaSlicer's Object manipulation fields. index = object (0-based, as in plater_objects; None = the selected one). position = {\"x\": mm, \"y\": mm}..."
+    },
+    {
+      "name": "plater_objects",
+      "description": "Read only: objects on the plate (object list rows via OCR, with level: object or part / modifier / painted region), plus position, rotation, scale, size, volume, facets and mesh errors of the..."
+    },
+    {
+      "name": "recipe_list",
+      "description": "List saved recipes (named sets of setting values) with description and values"
+    },
+    {
+      "name": "recipe_save",
+      "description": "Save a recipe: either explicit settings {key: value} (GUI notation), or from_snapshot=<snapshot name> to store everything changed since that snapshot"
+    },
+    {
+      "name": "recipe_apply",
+      "description": "Apply a recipe to the open project as a dependency-aware batch"
+    },
+    {
+      "name": "gui_mode",
+      "description": "Read or set PrusaSlicer's GUI mode: beginner, normal or expert (only changes which fields are visible, not the project). get/set_setting switch up automatically when a setting is hidden and switch..."
+    },
+    {
+      "name": "preset_changes",
+      "description": "What differs from the saved presets: for print / filament / printer (or the given tabs), every setting whose value differs from the preset as last saved (PrusaSlicer's orange back arrow), with..."
+    },
+    {
+      "name": "slice_and_report",
+      "description": "Slice the plate in PrusaSlicer (same as 'Slice now') and return the results: filament_m, filament_mm3, filament_g (computed from density if not shown), cost, time {normal, stealth} with text and..."
+    },
+    {
+      "name": "read_slice_info",
+      "description": "Read the current 'Sliced Info' without slicing. sliced=false if there is no valid slice (e.g. a setting was changed since): then use slice_and_report"
+    },
+    {
+      "name": "reset_setting",
+      "description": "Put ONE setting back to the value of the preset as last saved, with PrusaSlicer's own orange back arrow left of the field (live in the open project; the preset file is not touched)"
+    },
+    {
+      "name": "snapshot_save",
+      "description": "Save ALL current setting values and presets of the open project as a named snapshot (the user's view is restored)"
+    },
+    {
+      "name": "snapshot_list",
+      "description": "List saved snapshots (name, created, project, presets, note)"
+    },
+    {
+      "name": "snapshot_diff",
+      "description": "Differences between snapshot 'name' and the live project (other omitted, ~30-45 s) or another snapshot: changed values (old/new, tab, page) and preset changes"
+    },
+    {
+      "name": "snapshot_restore",
+      "description": "Undo: write the snapshot's values back where the live project differs, in dependency order, each verified"
+    }
+  ],
+  "keywords": [
+    "prusaslicer",
+    "prusa",
+    "slicer",
+    "3d-printing"
+  ],
+  "license": "AGPL-3.0-or-later",
+  "compatibility": {
+    "platforms": [
+      "win32"
+    ],
+    "runtimes": {
+      "python": ">=3.11"
+    }
+  }
+}

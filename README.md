@@ -1,4 +1,4 @@
-# SliceMate-mcp v2.3.1
+# SliceMate-mcp v2.4.0
 
 A local MCP server that lets Claude read and change settings **live in the project currently open in [PrusaSlicer 2.9.8](https://github.com/prusa3d/prusaslicer/releases#release-version_2.9.8)** on Windows. It also switches presets and runs menu commands, with a reference manual for every setting.
 
@@ -11,6 +11,17 @@ Tested with PrusaSlicer 2.9.7 and 2.9.8 (FFF, Prusa CORE One+) on Windows 11, on
 > **Unofficial community project.** Not affiliated with or endorsed by Prusa Research or Anthropic. PrusaSlicer, PrusaLink, Printables and CORE One belong to Prusa Research, Claude belongs to Anthropic. The code was written with Anthropic Claude, using the models "Opus" and "Fable". Use it at your own risk, and stay near the printer when you start a print through it.
 
 ## Quick start
+
+**With the bundle (easiest):**
+
+1. Install PrusaSlicer 2.9.8 and [uv](https://docs.astral.sh/uv/getting-started/installation/).
+2. Download `SliceMate-mcp-<version>.mcpb` from the [latest release](https://github.com/gitCyrano5623/SliceMate-mcp/releases/latest).
+3. In Claude Desktop: Settings > Extensions > Advanced settings > Install Extension, choose the file. The first start downloads the dependencies and can take a minute.
+4. Open a project in PrusaSlicer and ask Claude, for example: "Which settings differ from my preset?"
+
+Your files (snapshots, recipes, `prusalink.json` ...) are then in the folder `SliceMate` in your user folder and stay there when you update. Use either the bundle or the manual setup below, not both.
+
+**Manual setup:**
 
 1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and PrusaSlicer 2.9.8.
 2. Get the files: `git clone https://github.com/gitCyrano5623/SliceMate-mcp.git`, or Code > Download ZIP on GitHub.
@@ -44,6 +55,9 @@ The printer connection is optional and off by default. No telemetry. Network acc
 | `previews/` | Layer pictures (`gcode_layer_image`) and model pictures (`model_image`) | the server |
 | `screenshots/` | Last screenshot per view and `camera.png` (last camera frame) | the server |
 | `docs/` | Technical documentation (Markdown) | hand |
+| `mcpb/` | Manifest and `pyproject.toml` of the bundle | hand |
+
+By default all these files are next to the script. The environment variable `SLICEMATE_DATA` moves the files written by the server and `prusalink.json` to another folder; the bundle sets it to `SliceMate` in your user folder.
 
 Both JSON files start with an `_about` section that explains their fields. JSON allows no comments, so the code simply ignores `_about`.
 
@@ -335,6 +349,17 @@ Then set `MANUAL_VERSION` in `slicemate_mcp.py` and run the tests. `build_manual
 | `rules.py` | Enable conditions (`R`), warning dialogs (`WARNINGS`), general rules |
 | `notes.py` | Practical notes per setting (Claude's guidance, not official) |
 | `build_manual.py` | Merges everything, adds filament overrides, machine limits and `gui_access` |
+
+## Building the bundle
+
+The bundle needs only these files, copied into an empty folder: `mcpb/manifest.json`, `mcpb/pyproject.toml`, `slicemate_mcp.py`, `prusaslicer_manual.json`, `settings_index.json`, `README.md`, `LICENSE` and `recipes/sofa-riser-strong.json`. Then:
+
+```powershell
+npx @anthropic-ai/mcpb validate <folder>\manifest.json
+npx @anthropic-ai/mcpb pack <folder> SliceMate-mcp-<version>.mcpb
+```
+
+The version is in `slicemate_mcp.py`, `mcpb/manifest.json` and `mcpb/pyproject.toml`; keep them equal. The dependencies are in the script header and in `mcpb/pyproject.toml`.
 
 ## Troubleshooting
 

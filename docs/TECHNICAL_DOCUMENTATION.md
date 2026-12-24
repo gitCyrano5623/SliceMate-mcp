@@ -1,6 +1,6 @@
-# SliceMate-mcp v2.3.1: Technical Documentation
+# SliceMate-mcp v2.4.0: Technical Documentation
 
-Documents v2.3.1. Sections marked "Added in" or "since" describe the version in which a part was introduced.
+Documents v2.4.0. Sections marked "Added in" or "since" describe the version in which a part was introduced.
 
 ## 1. Overview
 
@@ -8,7 +8,7 @@ SliceMate-mcp (formerly PrusaSlicer Live MCP) is a local Model Context Protocol 
 
 | Item | Value |
 | --- | --- |
-| Version | 2.3.1 |
+| Version | 2.4.0 |
 | Target | PrusaSlicer 2.9.8, FFF printers, Windows 11 26H2 64-bit |
 | Tested on | Prusa CORE One+ profile, PrusaSlicer 2.9.7 and 2.9.8, Windows 11 26H2, monitors at 216 DPI (5K) and 144 DPI. Other setups may work but are untested |
 | Transport | MCP over stdio, started by the Claude desktop app via `uv run` |
@@ -761,6 +761,12 @@ Start = end of the previous plate + change time, moved to the next waking time i
 
 `project_open` starts a second PrusaSlicer process with the file, so the open project is never replaced. Only .3mf files in `slices/` and `backups/` are accepted and `confirm=true` is needed (user decision 2026-12-24). PrusaSlicer's question how to load the file is left to the user. All tools then work with the new window; `prusaslicer_window` switches. When several windows are open and none was chosen, the front one is used, as before.
 
+### 4.58 Data folder and MCPB bundle (2.4.0)
+
+`DATA_DIR` is the script folder unless the environment variable `SLICEMATE_DATA` names another one. All `*_DIR` / `*_FILE` constants for user files build on it; only `prusaslicer_manual.json` is always read next to the script (`APP_DIR`). A separate data folder is created on start and gets the included `settings_index.json` and `recipes/` once; existing files are never overwritten.
+
+The bundle (`.mcpb`, manifest 0.4, server type `uv`) contains the script, the manual, the index and the recipe. Its manifest starts the script with `uv run` and sets `SLICEMATE_DATA` to `SliceMate` in the user folder, because Claude Desktop replaces the program folder on an update.
+
 ## 5. Safety model
 
 The tool never decides for the user where PrusaSlicer asks, and never writes where a write would be silently ignored or harmful. Each safeguard has a defined result field.
@@ -1008,6 +1014,7 @@ Since 1.10.0 the folder also holds `snapshots/` (created by the server on the fi
 
 | Version | Changes |
 | --- | --- |
+| 2.4.0 | MCPB bundle for Claude Desktop, data folder `SLICEMATE_DATA`; 85 tools |
 | 2.3.1 | printables\_download reports Printables' browser check clearly (`blocked`, model link); live test accepts it; 85 tools |
 | 2.3.0 | compare\_variants restore fix, calibration tests, series planner, project\_open, reference for 2.9.8; 85 tools |
 | 2.2.0 | model\_cut, model\_split, spool tracking (4 tools, preflight check), filament\_preset\_create; 80 tools |

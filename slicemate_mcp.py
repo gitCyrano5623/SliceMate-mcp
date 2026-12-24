@@ -11,7 +11,7 @@
 # Copyright (C) 2026 gitCyrano5623
 """
 SYNOPSIS
-    SliceMate-mcp v2.3.1 (formerly PrusaSlicer Live MCP): a slicing assistant for PrusaSlicer, unofficial
+    SliceMate-mcp v2.4.0 (formerly PrusaSlicer Live MCP): a slicing assistant for PrusaSlicer, unofficial
     Reads and writes settings of the project currently open in PrusaSlicer 2.9.x
     (Windows), live, via Win32 messages. No mouse, no keyboard focus, no files.
 
@@ -156,7 +156,7 @@ LIMITS
     Windows only, FFF printers only. Only settings that have a field in the GUI.
     Values are typed as shown in the GUI (e.g. "100%", "Gyroid", "on"/"off").
 
-FILES (same folder)
+FILES (same folder; with SLICEMATE_DATA set, all but the program, manual and tests live there)
     slicemate_mcp.py   this server (single file, PEP 723 dependencies above, run with uv)
     settings_index.json       key -> [tab, page]; written by the server, safe to delete (rebuilt in ~30 s)
     preset_cache.json         values of pages that equal the saved preset (fast snapshots); safe to delete
@@ -350,6 +350,7 @@ import json
 import math
 import os
 import re
+import shutil
 import struct
 import sys
 import threading
@@ -440,13 +441,17 @@ CALIB_MARGIN = 0.12
 # =============================================================================================
 # VERSION, FILES AND FOLDERS
 # =============================================================================================
-# Everything the server reads or writes lives next to this script (Path(__file__).with_name), so
-# the folder can be moved or renamed as a whole. Output folders are created on first use. The
+# By default everything the server reads or writes lives next to this script, so the folder can be
+# moved or renamed as a whole. The environment variable SLICEMATE_DATA moves all user files to another
+# folder (used by the MCPB bundle: an update replaces the program folder, never the data folder); only
+# the manual always stays next to the script. Output folders are created on first use. The
 # Slicer class refers to the *_DIR / *_FILE names below as class attributes (tests redirect them).
-VERSION = "2.3.1"
+VERSION = "2.4.0"
 MANUAL_VERSION = "2.9.8"  # PrusaSlicer version the bundled manual was generated from
-INDEX_FILE = Path(__file__).with_name("settings_index.json")
-MANUAL_FILE = Path(__file__).with_name("prusaslicer_manual.json")
+APP_DIR = Path(__file__).parent
+DATA_DIR = Path(os.environ["SLICEMATE_DATA"].strip()).expanduser() if os.environ.get("SLICEMATE_DATA", "").strip() else APP_DIR
+INDEX_FILE = DATA_DIR / "settings_index.json"
+MANUAL_FILE = APP_DIR / "prusaslicer_manual.json"
 
 # Written into settings_index.json on every save, so the file explains itself.
 INDEX_ABOUT = {
@@ -463,38 +468,45 @@ INDEX_ABOUT = {
               "If a setting is not at the recorded place, the MCP searches once and corrects the entry."],
 }
 
-PRUSALINK_FILE = Path(os.environ.get("PRUSALINK_CONFIG") or Path(__file__).with_name("prusalink.json"))
+PRUSALINK_FILE = Path(os.environ.get("PRUSALINK_CONFIG") or DATA_DIR / "prusalink.json")
 CRED_NAME = "PrusaLink"
-LAYER_DIR = Path(__file__).with_name("previews")
-PROFILE_DIR = Path(__file__).with_name("profiles")
-SLICE_DIR = Path(__file__).with_name("slices")
+LAYER_DIR = DATA_DIR / "previews"
+PROFILE_DIR = DATA_DIR / "profiles"
+SLICE_DIR = DATA_DIR / "slices"
 # model_cut / model_split: one folder with STL files per run
-MODEL_DIR = Path(__file__).with_name("models")
+MODEL_DIR = DATA_DIR / "models"
 # calibration_build: test G-codes with their step lists (.json)
-CALIB_DIR = Path(__file__).with_name("calibration")
+CALIB_DIR = DATA_DIR / "calibration"
 # spool_save / spool_use: the user's spools (the version before the last change is kept as .bak)
-SPOOL_FILE = Path(__file__).with_name("spools.json")
-PRINTABLES_DIR = Path(__file__).with_name("downloads") / "printables"
+SPOOL_FILE = DATA_DIR / "spools.json"
+PRINTABLES_DIR = DATA_DIR / "downloads" / "printables"
 
 # Slicer.SNAP_DIR: one JSON file per snapshot
-SNAP_DIR = Path(__file__).with_name("snapshots")
+SNAP_DIR = DATA_DIR / "snapshots"
 
 # Preset page cache (fast captures): a page whose tree label is NOT orange holds exactly the
 # saved preset's values, so its values can be reused as long as that preset is unchanged.
 # Key = preset identity (see _preset_identity); orange pages are always read live.
-PRESET_CACHE = Path(__file__).with_name("preset_cache.json")
+PRESET_CACHE = DATA_DIR / "preset_cache.json"
 
 # Slicer.BACKUP_DIR: copies of the saved project (+ settings snapshot)
-BACKUP_DIR = Path(__file__).with_name("backups")
+BACKUP_DIR = DATA_DIR / "backups"
 
 # Slicer.FEEDBACK_FILE: one JSON line per print result
-FEEDBACK_FILE = Path(__file__).with_name("print_feedback.jsonl")
+FEEDBACK_FILE = DATA_DIR / "print_feedback.jsonl"
 
 # Slicer.SHOT_DIR: last picture per view
-SHOT_DIR = Path(__file__).with_name("screenshots")
+SHOT_DIR = DATA_DIR / "screenshots"
 
 # Slicer.RECIPE_DIR: recipes/<name>.json
-RECIPE_DIR = Path(__file__).with_name("recipes")
+RECIPE_DIR = DATA_DIR / "recipes"
+
+if DATA_DIR != APP_DIR:  # separate data folder: start with the included index and recipes, never overwrite
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    if not INDEX_FILE.exists() and (APP_DIR / INDEX_FILE.name).exists():
+        shutil.copyfile(APP_DIR / INDEX_FILE.name, INDEX_FILE)
+    if not RECIPE_DIR.exists() and (APP_DIR / RECIPE_DIR.name).is_dir():
+        shutil.copytree(APP_DIR / RECIPE_DIR.name, RECIPE_DIR)
 
 
 # =============================================================================================
@@ -4210,7 +4222,7 @@ class Slicer:
 # =============================================================================================
 # Printer status via PrusaLink (local network, read only, no PrusaSlicer needed)
 # =============================================================================================
-# prusalink.json next to this script holds only the printer address: {"host": "192.168.1.50"}.
+# prusalink.json in the data folder (default: next to this script) holds only the printer address: {"host": "192.168.1.50"}.
 # The password lives in the Windows Credential Manager (encrypted with the user's Windows
 # login via DPAPI, never in a file or chat). Stored once by the user at a hidden prompt:
 #     cmdkey /generic:PrusaLink /user:maker /pass
@@ -6121,10 +6133,9 @@ def camera_snapshot(max_w=1280, save=True):
     info = {"ok": True, "source": mask_url(url), "width": w, "height": h,
             "seconds": round(time.time() - t0, 1), "taken": time.strftime("%Y-%m-%d %H:%M:%S")}
     if save:
-        shots = Path(__file__).with_name("screenshots")
-        shots.mkdir(exist_ok=True)
-        (shots / "camera.png").write_bytes(data)
-        info["file"] = str(shots / "camera.png")
+        SHOT_DIR.mkdir(exist_ok=True)
+        (SHOT_DIR / "camera.png").write_bytes(data)
+        info["file"] = str(SHOT_DIR / "camera.png")
     return data, info
 
 
@@ -9911,6 +9922,7 @@ def build_server():
         """Is PrusaSlicer open? Project name, unsaved-changes flag, page shown, version check."""
         st = Slicer().status()
         st["prusaslicer_running"] = True
+        st["data_folder"] = str(DATA_DIR)
         return st
 
     @mcp.tool()
