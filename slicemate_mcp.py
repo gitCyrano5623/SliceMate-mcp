@@ -11,7 +11,7 @@
 # Copyright (C) 2026 gitCyrano5623
 """
 SYNOPSIS
-    SliceMate-mcp v2.3.0 (formerly PrusaSlicer Live MCP): a slicing assistant for PrusaSlicer, unofficial
+    SliceMate-mcp v2.3.1 (formerly PrusaSlicer Live MCP): a slicing assistant for PrusaSlicer, unofficial
     Reads and writes settings of the project currently open in PrusaSlicer 2.9.x
     (Windows), live, via Win32 messages. No mouse, no keyboard focus, no files.
 
@@ -443,7 +443,7 @@ CALIB_MARGIN = 0.12
 # Everything the server reads or writes lives next to this script (Path(__file__).with_name), so
 # the folder can be moved or renamed as a whole. Output folders are created on first use. The
 # Slicer class refers to the *_DIR / *_FILE names below as class attributes (tests redirect them).
-VERSION = "2.3.0"
+VERSION = "2.3.1"
 MANUAL_VERSION = "2.9.8"  # PrusaSlicer version the bundled manual was generated from
 INDEX_FILE = Path(__file__).with_name("settings_index.json")
 MANUAL_FILE = Path(__file__).with_name("prusaslicer_manual.json")
@@ -9794,7 +9794,9 @@ def printables_model(model):
 def printables_download(model, files=None, confirm=False, out_dir=None):
     """Download model files (default: all STL files; files = names or ids) into
     downloads/printables/<id>-<slug>/. Without confirm only the plan comes back (ask the user, then
-    confirm=true). Free models only, only from Printables' file hosts, existing files are kept."""
+    confirm=true). Free models only, only from Printables' file hosts, existing files are kept.
+    If Printables asks for its browser check (bot protection), the result is blocked=True with the model
+    link: the user downloads in the browser. The check is never bypassed or retried."""
     import urllib.parse
     import urllib.request
     det = printables_model(model)
@@ -9817,15 +9819,22 @@ def printables_download(model, files=None, confirm=False, out_dir=None):
         return {"ok": False, "needs_confirmation": True, **base,
                 "note": "Show the user the files and the license; download only after their OK (confirm=true)."}
     folder.mkdir(parents=True, exist_ok=True)
-    done = []
+    done, blocked = [], False
     for f, pl in zip(pick, plan):
         dest = folder / _safe_name(Path(f["name"]).name)
         if pl["exists"]:
             done.append({"name": f["name"], "skipped": "already there (never overwritten)", "path": str(dest)})
             continue
+        if blocked:  # one refusal counts for all files: no further requests
+            done.append({"name": f["name"], "error": "not requested: Printables asks for a browser check"})
+            continue
         q = ('mutation { getDownloadLink(id: "%s", printId: "%s", fileType: %s, source: model_detail) '
              '{ ok output { link } errors { messages } } }') % (int(f["id"]), int(det["id"]), f["type"])
         r = printables_query(q).get("getDownloadLink") or {}
+        if not r.get("ok") and "turnstile" in str(r.get("errors")).lower():
+            blocked = True
+            done.append({"name": f["name"], "error": "Printables asks for a browser check (bot protection): no download link"})
+            continue
         link = ((r.get("output") or {}).get("link")) or ""
         host = urllib.parse.urlparse(link).hostname or ""
         # Only Printables' own file host over https: a changed API must not send us elsewhere.
@@ -9851,8 +9860,14 @@ def printables_download(model, files=None, confirm=False, out_dir=None):
             continue
         os.replace(tmp, dest)
         done.append({"name": f["name"], "path": str(dest), "mb": round(n / 1e6, 2)})
-    return {"ok": all("error" not in d for d in done), **base, "downloaded": done,
-            "note": "Files are on disk; open them in PrusaSlicer yourself (Import STL / Open project)."}
+    if blocked:
+        return {"ok": False, "blocked": True, **base, "downloaded": done,
+                "error": "Printables only gives out this download after a check in the browser",
+                "note": f"Give the user the link: open {det['url']} in the browser and download the files there."}
+    ok = all("error" not in d for d in done)
+    return {"ok": ok, **base, "downloaded": done,
+            "note": "Files are on disk; open them in PrusaSlicer yourself (Import STL / Open project)." if ok
+            else "Not every file was downloaded, see 'error' per file."}
 
 
 # =============================================================================================
@@ -10301,7 +10316,8 @@ def build_server():
     def printables_download_tool(model: str, files: list[str] | None = None, confirm: bool = False) -> dict:
         """Download files of a FREE Printables model (default: all STL files; files = names or ids)
         into downloads/printables/<id>-<name>/. Without confirm only the plan (files, sizes, license):
-        show it and download only after the user's OK with confirm=true. Never overwrites; 500 MB limit."""
+        show it and download only after the user's OK with confirm=true. Never overwrites; 500 MB limit.
+        blocked=true means Printables wants a browser check: give the user the model link, do not retry."""
         return printables_download(model, files, confirm)
 
     @mcp.tool(name="plate_build")

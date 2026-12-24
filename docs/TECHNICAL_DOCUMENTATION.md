@@ -1,6 +1,6 @@
-# SliceMate-mcp v2.3.0: Technical Documentation
+# SliceMate-mcp v2.3.1: Technical Documentation
 
-Documents v2.3.0. Sections marked "Added in" or "since" describe the version in which a part was introduced.
+Documents v2.3.1. Sections marked "Added in" or "since" describe the version in which a part was introduced.
 
 ## 1. Overview
 
@@ -8,7 +8,7 @@ SliceMate-mcp (formerly PrusaSlicer Live MCP) is a local Model Context Protocol 
 
 | Item | Value |
 | --- | --- |
-| Version | 2.3.0 |
+| Version | 2.3.1 |
 | Target | PrusaSlicer 2.9.8, FFF printers, Windows 11 26H2 64-bit |
 | Tested on | Prusa CORE One+ profile, PrusaSlicer 2.9.7 and 2.9.8, Windows 11 26H2, monitors at 216 DPI (5K) and 144 DPI. Other setups may work but are untested |
 | Transport | MCP over stdio, started by the Claude desktop app via `uv run` |
@@ -592,7 +592,9 @@ The user chose an own local version (2026-11-29) over Prusa's official MCP conne
 | --- | --- | --- |
 | `searchPrints2(query, printType: print, limit, ordering)` | `printables_search` | ordering values `best_match`, `popular`, `rating`, `latest`, `makes_count`; items with counts, rating, license, price, premium, nsfw, image |
 | `print(id)` | `printables_model` | `stls`, `gcodes`, `slas`, `otherFiles` with size; print time, pieces, weight, nozzles, layer heights, materials, printer |
-| `getDownloadLink(id, printId, fileType, source: model_detail)` | `printables_download` | a link on `files.printables.com`, valid 24 h, no login needed |
+| `getDownloadLink(id, printId, fileType, source: model_detail)` | `printables_download` | a link on `files.printables.com`, valid 24 h, no login needed; since December 2026 often refused with `turnstile_verification_failed` (browser check) |
+
+**Browser check (2.3.1).** If Printables answers `turnstile_verification_failed`, the tool stops after the first file, writes nothing and returns `blocked: true` with the model link for a download in the browser. The check is not bypassed.
 
 `printables_download` without `confirm` returns only the plan (files, sizes, license, target folder). With `confirm=true`, sent only after the user's OK, it downloads free models only (Store / Club models are refused), only from Printables' file hosts, into `downloads/printables/<id>-<slug>/`, through a `.part` file that is then renamed; existing files are never overwritten, and the total is capped at 500 MB. Two real-API details: rating and file sizes arrive as strings (now converted; the first live run failed on `round()`), and license names contain em dashes, which the tools turn into commas. Live test: a real search, the details of 3D Benchy (3161) and its STL downloaded with exactly the listed size into a temp folder that the test removes.
 
@@ -1006,6 +1008,7 @@ Since 1.10.0 the folder also holds `snapshots/` (created by the server on the fi
 
 | Version | Changes |
 | --- | --- |
+| 2.3.1 | printables\_download reports Printables' browser check clearly (`blocked`, model link); live test accepts it; 85 tools |
 | 2.3.0 | compare\_variants restore fix, calibration tests, series planner, project\_open, reference for 2.9.8; 85 tools |
 | 2.2.0 | model\_cut, model\_split, spool tracking (4 tools, preflight check), filament\_preset\_create; 80 tools |
 | 2.1.0 | project\_edit (paint, settings, per-object settings in a project copy), model\_image (backlog #42); layer\_ranges\_project counts objects, not copies; 73 tools |

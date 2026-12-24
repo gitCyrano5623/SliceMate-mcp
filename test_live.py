@@ -1,6 +1,6 @@
 """
 SYNOPSIS
-    test_live.py v2.3.0 - test suite for slicemate_mcp.py
+    test_live.py v2.3.1 - test suite for slicemate_mcp.py
 
 WHAT IT TESTS
     Part 1, offline (no PrusaSlicer needed): name matching for OCR text (norm, similar), value
@@ -1596,6 +1596,10 @@ def offline_printables():
             elif "getDownloadLink" in text:
                 host = "evil.example" if '"12"' in text and os.environ.get("MCP_TEST_EVIL") else f"127.0.0.1:{port}"
                 out = {"data": {"getDownloadLink": {"ok": True, "output": {"link": f"http://{host}/f.stl"}, "errors": None}}}
+                hits["links"] = hits.get("links", 0) + 1
+                if os.environ.get("MCP_TEST_BLOCK"):  # bot protection, as seen on 2026-12-24
+                    out = {"data": {"getDownloadLink": {"ok": False, "output": None,
+                                                        "errors": [{"messages": ["turnstile_verification_failed"]}]}}}
             elif "broken" in text:
                 out = {"errors": [{"message": "Cannot query field 'x'"}]}
             else:
@@ -1648,6 +1652,12 @@ def offline_printables():
         check("printables: link to a foreign host refused", not r["ok"] and "no usable download link" in r["downloaded"][0]["error"]
               and not os.listdir(d2), r)
         os.environ.pop("MCP_TEST_EVIL", None)
+        os.environ["MCP_TEST_BLOCK"] = "1"
+        d3, n0 = tempfile.mkdtemp(), hits["links"]
+        r = m.printables_download("5", confirm=True, out_dir=d3)
+        check("printables: browser check reported, model link given, asked once, nothing written", not r["ok"] and r.get("blocked")
+              and r["url"] in r["note"] and len(r["downloaded"]) == 2 and hits["links"] == n0 + 1 and not os.listdir(d3), r)
+        os.environ.pop("MCP_TEST_BLOCK", None)
         try:
             m.printables_query("query { broken }")
             check("printables: API error = clean error", False)
@@ -1662,6 +1672,7 @@ def offline_printables():
     finally:
         m.PRINTABLES_API, m.PRINTABLES_FILE_HOSTS = old_api, old_hosts
         os.environ.pop("MCP_TEST_EVIL", None)
+        os.environ.pop("MCP_TEST_BLOCK", None)
         srv.shutdown()
 
 
@@ -2293,6 +2304,11 @@ def printables_live():
         plan = m.printables_download("3161", files=[stl["name"]], out_dir=d)
         check("printables live: plan first", plan.get("needs_confirmation") and not os.listdir(d), plan)
         r = m.printables_download("3161", files=[stl["name"]], confirm=True, out_dir=d)
+        if r.get("blocked"):
+            print("[INFO] printables live: Printables asks for a browser check, no download possible")
+            check("printables live: block reported with the model link, nothing written", not r["ok"]
+                  and det["url"] in r["note"] and not os.listdir(d), r)
+            return
         got = r["downloaded"][0]
         size_ok = bool(got.get("path")) and abs(os.path.getsize(got["path"]) / 1e6 - stl["mb"]) < 0.01
         check("printables live: STL downloaded, size as listed", r["ok"] and size_ok, r)
