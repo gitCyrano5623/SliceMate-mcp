@@ -354,6 +354,20 @@ Then set `MANUAL_VERSION` in `slicemate_mcp.py` and run the tests. `build_manual
 
 Issues and pull requests are welcome. Please run the offline tests before a pull request. Never post `prusalink.json`, passwords, one-time codes or your printer's address in an issue.
 
+## Acknowledgements
+
+A big thank you to everyone behind the projects below for the effort they put in. SliceMate stands on their shoulders. **THANK YOU!**
+
+- [PrusaMCP](https://github.com/Noosbai/PrusaMCP) (Noosbai): defect diagnosis, `.ini` profiles, filament search, printability check, print cost
+- [OpenGalatea](https://github.com/GLechevalier/OpenGalatea) (GLechevalier): Printables search, check before printing
+- [PrusaSlicer-MCP](https://glama.ai/mcp/servers/JorgeAlbareda/PrusaSlicer-MCP) (JorgeAlbareda): verified slicing, layer preview, height ranges, plate builder
+- [mcp-3D-printer-server](https://github.com/DMontgomery40/mcp-3D-printer-server) (DMontgomery40): print file inspection, check before printing, model pictures
+- [PrusaSlicerMCP](https://github.com/Printerials/PrusaSlicerMCP) (Printerials): cutting and splitting, spool tracking, filament presets
+- [PrusaSlicer](https://github.com/prusa3d/PrusaSlicer) (Prusa Research and contributors): the slicer itself, and the built-in MCP server of the 3.0 beta, which inspired painting and project editing
+- printables-cli-api (GhostTypes): helped with the Printables queries
+
+The features listed are the ideas these projects inspired.
+
 ## License
 
 [GNU AGPL v3](LICENSE) or later. Copyright (C) 2026 gitCyrano5623.
