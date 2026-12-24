@@ -15,7 +15,7 @@ Tested with PrusaSlicer 2.9.7 and 2.9.8 (FFF, Prusa CORE One+) on Windows 11, on
 **With the bundle (easiest):**
 
 1. Install PrusaSlicer 2.9.8 and [uv](https://docs.astral.sh/uv/getting-started/installation/).
-2. Download `SliceMate-mcp-<version>.mcpb` from the [latest release](https://github.com/gitCyrano5623/SliceMate-mcp/releases/latest).
+2. Download [SliceMate-mcp.mcpb](https://github.com/gitCyrano5623/SliceMate-mcp/raw/main/mcpb/SliceMate-mcp.mcpb).
 3. In Claude Desktop: Settings > Extensions > Advanced settings > Install Extension, choose the file. The first start downloads the dependencies and can take a minute.
 4. Open a project in PrusaSlicer and ask Claude, for example: "Which settings differ from my preset?"
 
@@ -55,7 +55,7 @@ The printer connection is optional and off by default. No telemetry. Network acc
 | `previews/` | Layer pictures (`gcode_layer_image`) and model pictures (`model_image`) | the server |
 | `screenshots/` | Last screenshot per view and `camera.png` (last camera frame) | the server |
 | `docs/` | Technical documentation (Markdown) | hand |
-| `mcpb/` | Manifest and `pyproject.toml` of the bundle | hand |
+| `mcpb/` | The bundle `SliceMate-mcp.mcpb`, its manifest and `pyproject.toml` | hand |
 
 By default all these files are next to the script. The environment variable `SLICEMATE_DATA` moves the files written by the server and `prusalink.json` to another folder; the bundle sets it to `SliceMate` in your user folder.
 
@@ -352,11 +352,11 @@ Then set `MANUAL_VERSION` in `slicemate_mcp.py` and run the tests. `build_manual
 
 ## Building the bundle
 
-Pushing a version tag (`v2.4.0`) builds the bundle and publishes the release (`.github/workflows/release.yml`). By hand: the bundle needs only these files, copied into an empty folder: `mcpb/manifest.json`, `mcpb/pyproject.toml`, `slicemate_mcp.py`, `prusaslicer_manual.json`, `settings_index.json`, `README.md`, `LICENSE` and `recipes/sofa-riser-strong.json`. Then:
+The bundle needs only these files, copied into an empty folder: `mcpb/manifest.json`, `mcpb/pyproject.toml`, `slicemate_mcp.py`, `prusaslicer_manual.json`, `settings_index.json`, `README.md`, `LICENSE` and `recipes/sofa-riser-strong.json`. Then:
 
 ```powershell
 npx @anthropic-ai/mcpb validate <folder>\manifest.json
-npx @anthropic-ai/mcpb pack <folder> SliceMate-mcp-<version>.mcpb
+npx @anthropic-ai/mcpb pack <folder> SliceMate-mcp.mcpb
 ```
 
 The version is in `slicemate_mcp.py`, `mcpb/manifest.json` and `mcpb/pyproject.toml`; keep them equal. The dependencies are in the script header and in `mcpb/pyproject.toml`.
