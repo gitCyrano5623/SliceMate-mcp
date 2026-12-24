@@ -1,0 +1,362 @@
+# SliceMate-mcp v2.3.0
+
+A local MCP server that lets Claude read and change settings **live in the project currently open in PrusaSlicer** on Windows. It also switches presets and runs menu commands, with a reference manual for every setting.
+
+- No cloud service and no preset files: it talks to the running PrusaSlicer window with Win32 messages.
+- The real mouse and keyboard focus are never touched.
+- Every change is read back. Greyed-out and G-code fields are refused. PrusaSlicer dialogs are never answered by the MCP.
+
+Tested with PrusaSlicer 2.9.7 and 2.9.8 (FFF, Prusa CORE One+) on Windows 11, on monitors with 144 and 216 DPI, including a monitor left of the primary one. Other printers and Windows setups are untested.
+
+> **Unofficial community project.** Not affiliated with or endorsed by Prusa Research or Anthropic. PrusaSlicer, PrusaLink, Printables and CORE One belong to Prusa Research, Claude belongs to Anthropic. The code was written with Claude. Use it at your own risk, and stay near the printer when you start a print through it.
+
+## Quick start
+
+1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and PrusaSlicer 2.9.x.
+2. Get the files: `git clone https://github.com/gitCyrano5623/SliceMate-mcp.git`, or Code > Download ZIP on GitHub.
+3. Check that the script starts: `uv run slicemate_mcp.py --version` (the first run downloads the dependencies).
+4. Add the server to the Claude app (see "Claude app configuration") and restart the app.
+5. Open a project in PrusaSlicer and ask Claude, for example: "Which settings differ from my preset?"
+
+The printer connection is optional and off by default. No telemetry. Network access happens only to your own printer / camera when configured, and to Printables.com when you use those tools.
+
+## Files
+
+| File | Purpose | Edited by |
+|---|---|---|
+| `slicemate_mcp.py` | The server (single file). Its header holds the code map, design rules and extension guide. | hand |
+| `settings_index.json` | Cache: setting key -> tab + page. Rebuilt automatically, safe to delete. | the server |
+| `preset_cache.json` | Cache for fast snapshots: values of pages that equal the saved preset, per preset identity. Safe to delete | the server |
+| `snapshots/` | Saved value snapshots, one JSON per name (`snapshot_save`) | the server |
+| `backups/` | Project backups: copies of the saved `.3mf` (`project_backup`) | the server |
+| `print_feedback.jsonl` | Print results, one JSON line each (`print_feedback_save`) | the server |
+| `downloads\printables\` | Files from `printables_download` (on request), one folder per model | the server |
+| `slices/` | G-code from `slice_file`, project copies from `project_edit` / `layer_ranges_project`, plates (`.3mf`, optional `.gcode`) from `plate_build`; new name per run | the server |
+| `profiles/` | Generated PrusaSlicer `.ini` files (`ini_profile`); you load them in PrusaSlicer | the server |
+| `calibration/` | Test G-codes with their step lists (`.json`) | the server |
+| `models/` | Parts from `model_cut` / `model_split`, one folder per run | the server |
+| `spools.json` | Tracked spools (`spools.json.bak` = version before the last change) | the server |
+| `recipes/` | Named value sets, one JSON per name (`recipe_save`); `sofa-riser-strong` included | server / hand |
+| `prusalink.json` | Optional: printer address for the printer tools, `camera_rtsp` for `printer_camera`, `gcode_folders` (folders searched recursively for the newest export) (no password; that lives in the Windows Credential Manager) | you |
+| `prusaslicer_manual.json` | Reference per setting (definitions, dependencies, GUI location, notes). | `manual_builder/` |
+| `test_live.py` | Offline + live reversible tests | hand |
+| `manual_builder/` | Scripts that generate the manual from the PrusaSlicer sources | hand |
+| `previews/` | Layer pictures (`gcode_layer_image`) and model pictures (`model_image`) | the server |
+| `screenshots/` | Last screenshot per view and `camera.png` (last camera frame) | the server |
+| `docs/` | Technical documentation (Markdown) | hand |
+
+Both JSON files start with an `_about` section that explains their fields. JSON allows no comments, so the code simply ignores `_about`.
+
+## Requirements
+
+- Windows 10/11, 64-bit; PrusaSlicer 2.9.x (FFF printer).
+- [uv](https://docs.astral.sh/uv/) installed (tested with 0.13.10). The dependencies are declared in the script header (PEP 723), and uv installs them on first start:
+  - `mcp>=1.2,<2`: mcp 2.x removed `FastMCP`.
+  - winrt packages for Windows OCR, which is built into Windows. An OCR language must be installed; English or German both work.
+- Optional, only for `printer_camera`: ffmpeg (tested with 9.1, `winget install Gyan.FFmpeg`). Found on PATH or in the WinGet folder.
+
+## Claude app configuration
+
+The Microsoft Store version of the Claude app reads this config file:
+`%LOCALAPPDATA%\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Roaming\Claude\claude_desktop_config.json`.
+The classic installer uses `%APPDATA%\Claude\claude_desktop_config.json` instead.
+
+```json
+{
+  "mcpServers": {
+    "slicemate": {
+      "command": "uv",
+      "args": ["run", "C:\\path\\to\\SliceMate-mcp\\slicemate_mcp.py"]
+    }
+  }
+}
+```
+
+Restart the Claude app after every code change. The server log is at
+`%LOCALAPPDATA%\Claude\Logs\mcp-server-slicemate.log`.
+
+## Tools
+
+| Tool | What it does |
+|---|---|
+| `prusaslicer_start` | Only when a task needs PrusaSlicer (never automatic, never just to check): make sure PrusaSlicer runs: if it runs, only its status; if not, start it **without a project** and wait for the window (startup dialogs are reported, never answered; the new window may take the focus once) |
+| `prusaslicer_status` | Running? Project, unsaved changes, page shown, DPI, version check |
+| `get_setting` / `set_setting` | Read / write one key, with read-back; `dry_run` changes nothing |
+| `set_settings` | Batch in dependency order (controllers first; dependents first when a controller is switched off). Known warning dialogs are checked first: if one would appear, nothing is written (`ignore_warnings=true` to proceed) |
+| `slice_and_report` / `read_slice_info` | Slice ("Slice now") and read time (normal/stealth, seconds), filament m / mm³ / g (incl. spool), cost |
+| `snapshot_save` / `snapshot_list` / `snapshot_diff` / `snapshot_restore` | Save all values, compare with live or another snapshot, undo in dependency order. Pages equal to the saved preset come from `preset_cache.json`: ~11 s instead of ~34 s once filled; `full=true` reads every page |
+| `preset_changes` | Every value that differs from the saved preset (orange back arrow), optionally also from the system preset (orange lock); only pages marked orange are opened (~8 s) |
+| `reset_setting` | One setting back to the saved preset value with PrusaSlicer's own orange back arrow (posted click), before / after / ok; `dry_run` only reports. Greyed-out and G-code fields refused |
+| `gui_mode` | Read / set Beginner, Normal, Expert; get/set switch up automatically for hidden settings and back |
+| `recipe_list` / `recipe_save` / `recipe_apply` | Named value sets; save from values or from "changes since snapshot X"; apply as a batch (dry run by default) |
+| `plater_objects` | Object list (OCR) with parts/modifiers, selected object's position, rotation, scale, size, volume, facets, mesh errors |
+| `object_transform` | Move (X / Y), scale (%) or resize (mm) an object via the Object manipulation fields; `confirm=true` needed, every axis read back; Z position never set; undo with Edit > Undo |
+| `printer_status` | PrusaLink: state, nozzle/bed/chamber temperatures, job progress, remaining time, file (needs `prusalink.json`) |
+| `compare_variants` | Slice several setting variants; time, weight, cost (+ electricity with `power_w`, `price_kwh`) and deltas vs. the current settings; originals restored |
+| `screenshot` | Picture of the 3D view, the sliced preview or the whole window (background capture, PNG; also saved in `screenshots/`) |
+| `printer_files` / `printer_upload` / `printer_control` | PrusaLink: list files, upload G-code (newest export by default, optional start), start / pause / resume / stop / delete. Actions need `"printer_control": true` in `prusalink.json`, `confirm=true` and a one-time code from a Windows notification (see below) |
+| `printer_camera` | One frame of the printer camera (Buddy3D, RTSP) as PNG, ~3 s, also saved as `screenshots/camera.png`; read only |
+| `print_preflight` | Checks before printing: printer idle, printer filament (PrusaLink material) = the file's `filament_type`, printer nozzle = the file's `nozzle_diameter`, risk report of exactly this file version without high findings (run on the spot if missing). Each check pass / warn / block / unknown. `printer_upload(start=True)` runs it before the confirmation and stops on a block unless `override_preflight=true`. Read only |
+| `printer_upload_status` | State of uploads (uploading / done / failed, duration, KB/s, HTTP status); files over 1 MB upload in the background. Read only |
+| `printer_wait` | Watch the printer until its state changes or the job ends (finished, stopped, error, attention), max 30 min per call |
+| `project_backup` / `backup_list` | Copy of the saved `.3mf` with timestamp + settings snapshot; saving first only with `confirm=true` |
+| `self_check` | Tests every GUI assumption (tabs, trees, tooltips, presets, checkbox, choice, menu, mode, OCR, slice button); use after updates |
+| `print_feedback_save` / `print_feedback_list` | Record print results (ratings 1-5, issues, notes) with presets and key settings; search them later |
+| `mesh_analysis` | Geometry of the saved project: size, volume, surface, bed contact, overhangs vs. the support threshold, support volume estimate, stability, open edges, hints |
+| `orientation_suggest` | Ranks current, 6 faces down and largest flat face down by support volume, height, bed contact; `apply=true` + `confirm=true` rotates (single object) |
+| `slice_file` / `slice_file_status` | Slice a model file (.stl / .3mf / .obj / .step) **without the GUI** with PrusaSlicer's own CLI: config from an export, a `.3mf`, an `.ini` or a `profiles/` name, plus changes in GUI notation, copies, scale, Z rotation. Isolated (temporary data folder, so the running PrusaSlicer and its single-instance setting are not involved), post-process scripts never run, ASCII forced; output in `slices/`. Runs longer than ~100 s continue in the background |
+| `printables_search` | Search models on Printables.com (unofficial web API, read only): name, link, author, likes, downloads, makes, rating, license, category, tags, image, paid / club flag; sort `best_match` / `popular` / `rating` / `latest` / `makes_count`; `free_only`; NSFW hidden by default |
+| `printables_model` | Details of one model (id or link): summary, description text, files with size (STL / G-code / SLA / other), print data (time, pieces, weight, nozzles, layer heights, materials, printer), license, tags, images |
+| `printables_download` | Files of a FREE model (default: all STL) into `downloads\printables\<id>-<name>\`. Without `confirm` only the plan (files, sizes, license); `confirm=true` only after your OK. Printables file hosts only, nothing overwritten, 500 MB limit |
+| `plate_build` | Several models and copies on one bed without the GUI: `["a.stl", {"file": "b.stl", "copies": 3}]` (.stl / .3mf), packed by the MCP (rows, 6 mm gap, centred, checked against the config's bed size) and written as a project `slices/<name>.3mf` with the complete config; `export="gcode"` also slices it headless (positions kept). You open the .3mf in PrusaSlicer yourself |
+| `filament_search` | Filament database from PrusaSlicer's own profiles (vendor bundles with inheritance resolved, plus your filament presets): temperatures, max volumetric speed, density, cost per kg, spool weight; filter by words, material, vendor, printer variant (`COREONE HF0.4`). Read only, no GUI |
+| `profile_recommend` | Recommendation by purpose (strong, outdoor, flexible, visual, draft, vase, speed; free text is matched): material with the reason, your filament presets of that type and the matching system profiles for your printer variant (Prusament first), the print preset of the right family (DRAFT / SPEED / BALANCED / STRUCTURAL) for the variant from `PrusaSlicer.ini`, key settings with a reason each; with `read_live` it marks what already fits in the open project. Proposal only: `proposed_batch` for `set_settings` after your OK |
+| `print_cost` | Cost of one print from a G-code (newest export by default), read only: filament (grams x the profile's cost per kg) + electricity (average power x estimated print time x price per kWh). Price default: `PRICE_KWH` in the script (0.339 EUR = 33.9 ct incl. VAT); power default: `POWER_W` per filament type in the script (PLA 90 W and ABS 110 W from Prusa, the others MCP estimates; `POWER_W_OTHER` for unlisted types) |
+| `layer_ranges_project` | Height ranges (e.g. 0-2 mm at 0.1 mm layer height and 40 % infill) and / or a variable layer height profile (`[[z, h], ...]`) for one object, written into a NEW COPY of the project .3mf in `slices\` in PrusaSlicer's own format; the open project is never changed or opened (the GUI way needs clicks). Only settings PrusaSlicer allows in a range (layers, infill, ironing, fuzzy skin, extrusion width), no overlaps, layer heights within the printer's limits. `slice=true` slices the copy headless and checks the layer heights per range. You open the copy yourself |
+| `project_edit` | Paint supports, seam or fuzzy skin, change project settings and add per-object settings, written into a NEW COPY of the project .3mf in `slices\`; the open project is never changed or opened. Paint regions combine `x` / `y` / `z` ranges on the plate (mm), `facing` (front, back, left, right, up, down or a direction, with `angle`), `overhang` (degrees) and `all`; modes enforce / block / clear (fuzzy skin: on / clear); existing paint outside the region is kept. All requests are checked first: one error and nothing is written. `slice=true` slices the copy headless and verifies the settings. You open the copy yourself |
+| `model_image` | Picture of an .stl / project .3mf without the GUI (iso, iso_back, front, back, left, right, top, bottom), one object or all, painted areas in colour (supports blue / red, seam green / orange, fuzzy skin purple); for checking a `project_edit` copy. Read only |
+| `model_cut` | Cut a model across x, y or z at positions (mm from the lower side) or into equal parts, e.g. for parts bigger than the bed. Optional pin holes for gluing, placed only where enough solid material is, plus a matching `pin.stl`. Writes new STL files to `models\<name>_cut_<time>\` after a self-check (every part closed, volumes add up); `plate=true` also packs them into a project .3mf. The original is not changed |
+| `model_split` | Split a model into its unconnected bodies, one STL each (cavities stay with their body); `plate=true` as above |
+| `spool_save` / `spool_list` | Track filament spools in `spools.json`: material and empty spool weight from a filament preset, remaining weight directly or from the scale (`gross_g`), one spool marked as loaded, archive for empty ones |
+| `spool_check` / `spool_use` | Is a spool enough for n prints of a G-code (incl. `SPOOL_RESERVE_G`)? / Deduct finished prints. Nothing is deducted automatically. `print_preflight` warns when the loaded spool is too short (never blocks) |
+| `filament_preset_create` | New filament preset in PrusaSlicer: complete copy of a user or system preset plus changes and notes. Plan first, `confirm=true` writes; checked by PrusaSlicer's CLI, never overwrites. Visible after PrusaSlicer's next start |
+| `project_open` | Open a project copy written by SliceMate (`slices\`, `backups\`) in a NEW PrusaSlicer window, after your OK. Your open project stays as it is, saved or not. PrusaSlicer asks how to load the file: choose "Open as project" |
+| `prusaslicer_window` | List the open PrusaSlicer windows or choose the one the tools work with (`prusaslicer_status` shows `other_windows`) |
+| `calibration_build` | Ready-to-print test G-code in `calibration\`: `max_flow` (tower, 15-35 mm3/s in 2.5 steps), `temperature` (bridges, overhangs, stringing gap) or `ironing` (up to 9 tiles, speed x flow). Uses the settings of a G-code / .3mf / .ini, refuses settings for another nozzle than the printer's, and measures every step in the finished file |
+| `calibration_read` | Turns what you saw (height or tile) into settings; max flow with 12 % safety margin (`CALIB_MARGIN`) |
+| `series_plan` | n pieces: plates, start times without night starts, filament, deadline in time or not, needed print time per plate; can wait for the running print. Read only |
+| `printability_check` | Thin walls and small features before slicing, from the mesh (pure Python, read only): walls thinner than the nozzle (high, may be dropped) or than 2 x nozzle (medium, one line per side, weak), small islands; each with Z range, place (centre and box in mm) and area. Default: the open project's saved .3mf; or an .stl / .3mf; nozzle from its config |
+| `gcode_layer_image` | Picture of one layer of a G-code (newest export by default) drawn from its toolpaths, seen from above, in PrusaSlicer's preview colours, the layer below in grey; `layer` (1-based as in the slider) or `z` in mm, default the middle layer; plus extruded mm per feature. No GUI, works while PrusaSlicer is closed; pairs with the layer / Z of `gcode_risk_report` findings |
+| `gcode_verify` | Does a G-code (newest export by default) really contain these settings? Expected values in GUI notation (`{"fill_density": "20%", "seam_position": "Rear"}`), converted with the file's own config and compared with its config block: matched, mismatches (expected / actual), missing, skipped. Read only |
+| `inspect_print_file` | What is in a `.gcode` / `.3mf` before printing: PrusaSlicer version and export time, presets, key settings (layers, walls, infill, supports, brim, temperatures), estimates (time, filament, cost), objects, thumbnails, and whether `gcode_risk_report` ran on exactly this file version (also shown in the `printer_upload` confirmation). Read only |
+| `ini_profile` / `ini_profile_list` | Write a complete PrusaSlicer config file `profiles/<name>.ini`: base = an export, a saved `.3mf` or an `.ini` (default: newest export), plus a snapshot and / or changes in GUI notation (`20%`, `on`, `Rear`, `retract_length[1]`); text fields are reported as skipped. PrusaSlicer's own CLI reads it back headless (temporary data folder). Nothing is loaded: File > Import > Import Config is your step |
+| `diagnose_print` | Print defect diagnosis (stringing, warping, poor adhesion, under / over-extrusion, elephant foot, sagging bridges, curling overhangs, zits, top surface gaps, ringing, weak layers, layer shift; free text works): causes in order, involved settings with page, current and proposed value (active filament overrides first), manual checks, a `proposed_batch` for `set_settings`. Read only; without a defect the newest `print_feedback` issue is used |
+| `object_overrides` / `object_setting_set` / `object_setting_remove` | Live per-object overrides (incl. unsaved): list, change an existing one with read-back, remove one (`confirm=true`). New overrides: right-click the object in PrusaSlicer > Add settings |
+| `object_settings` | Per-object / per-part / per-layer-range overrides of the project (or any .3mf), with the global value; read only |
+| `gcode_risk_report` | Risk check of an exported ASCII G-code before printing: volumetric flow vs. filament limit, feedrate / acceleration vs. machine limits, warping (ASA/ABS/PC/PA, large first layer, no brim), long unsupported bridge spans (free span over the layer below; internal bridges over infill are not rated), layers faster than the cooling time; each finding with severity, layer, Z, line, evidence, advice. Read only, ~15 s per 100 MB |
+| `gcode_toolpath_metrics` | Where time and material go: per feature (perimeters, infill, bridges, support, travel, retracts, start / end G-code) path length, nominal time and share, filament m / mm³ / g, moves; totals next to PrusaSlicer's own estimate. Read only |
+| `gcode_postprocess` | Pause (M601), filament change (M600) or temperature change before a layer or above a height in an ASCII `.gcode`; writes `<name>_pp.gcode`, never changes the original |
+| `list_pages` / `list_page_settings` | Page tree of a tab / all values on a page |
+| `where_is` / `rebuild_index` | Index lookup (no GUI) / full rebuild (~30 s, view restored) |
+| `explain_setting` / `search_settings` / `manual_rules` | Manual: one setting, word search, rules and warning dialogs |
+| `list_presets` / `select_preset` | Preset list via OCR / select with ambiguity check |
+| `list_menu` / `run_menu` | Menu bar; risky commands return `needs_confirmation` until `confirm=true` |
+
+Values are written as the GUI shows them: `100%`, `0.2`, `Gyroid`, `on` / `off`. Per-extruder settings work with or without index: `retract_length` = `retract_length[0]`.
+
+## Command line (tests without the Claude app)
+
+```powershell
+cd C:\path\to\SliceMate-mcp
+uv run slicemate_mcp.py --version
+uv run slicemate_mcp.py --cli status
+uv run slicemate_mcp.py --cli start [wait_s]
+uv run slicemate_mcp.py --cli get fill_density
+uv run slicemate_mcp.py --cli set fill_angle 45 --dry-run
+uv run slicemate_mcp.py --cli presets filament
+uv run slicemate_mcp.py --cli explain fill_pattern
+uv run slicemate_mcp.py --cli run "View/Top"
+uv run slicemate_mcp.py --cli slice
+uv run slicemate_mcp.py --cli batch ironing=on ironing_speed=20 --dry-run
+uv run slicemate_mcp.py --cli snap before_tuning [--full]
+uv run slicemate_mcp.py --cli diff before_tuning
+uv run slicemate_mcp.py --cli restore before_tuning --dry-run
+uv run slicemate_mcp.py --cli changes [print|filament|printer] [--system]
+uv run slicemate_mcp.py --cli reset fill_angle [tab] [--dry-run]
+uv run slicemate_mcp.py --cli mode [beginner|normal|expert]
+uv run slicemate_mcp.py --cli recipes
+uv run slicemate_mcp.py --cli recipe sofa-riser-strong --dry-run
+uv run slicemate_mcp.py --cli objects
+uv run slicemate_mcp.py --cli transform '{"index": 0, "position": {"x": 120}}' [--confirm]
+uv run slicemate_mcp.py --cli printer
+uv run slicemate_mcp.py --cli compare '{"3 walls": {"perimeters": "3"}, "5 walls": {"perimeters": "5"}}'
+uv run slicemate_mcp.py --cli shot preview
+uv run slicemate_mcp.py --cli pfiles
+uv run slicemate_mcp.py --cli preflight [file.gcode]
+uv run slicemate_mcp.py --cli layer 47 | layer z=12.4 [file=x.gcode] [width=1000]
+uv run slicemate_mcp.py --cli printability [part.stl|project.3mf] [nozzle=0.4] [step=0.5]
+uv run slicemate_mcp.py --cli cost [file.gcode] [power_w=90] [price_kwh=0.339]
+uv run slicemate_mcp.py --cli edit '{"paint": [{"kind": "seam", "region": {"facing": "back"}}]}' [source=x.3mf] [--slice]
+uv run slicemate_mcp.py --cli calib max_flow temperature=225 config=part_0.6n.gcode   # temperature | ironing
+uv run slicemate_mcp.py --cli calib read z=31      # or tile=5
+uv run slicemate_mcp.py --cli series 14 done=4 deadline=16:00 sleep_from=01:00 sleep_to=07:00 [--after]
+uv run slicemate_mcp.py --cli open slices\copy.3mf [--confirm]      # open windows = list
+uv run slicemate_mcp.py --cli cut part.stl axis=x parts=2 pins=2 [--plate]      # or positions=50,120
+uv run slicemate_mcp.py --cli split part.stl [--plate]
+uv run slicemate_mcp.py --cli spool save name="ePLA grey" profile=FormFutura_EasyFil_ePLA gross_g=640 loaded=on
+uv run slicemate_mcp.py --cli spool check prints=5      # list | use prints=1
+uv run slicemate_mcp.py --cli newfilament "My ePLA HF0.6" "FormFutura_EasyFil_ePLA" temperature=225 [--confirm]
+uv run slicemate_mcp.py --cli model [file.3mf|file.stl] [view=iso_back] [object=0] [width=800]
+uv run slicemate_mcp.py --cli ranges 2-4 layer_height=0.1 fill_density=40% [object=0] [source=x.3mf] [--slice]
+uv run slicemate_mcp.py --cli verify [file.gcode] fill_density=20% seam_position=Rear
+uv run slicemate_mcp.py --cli upload [file] [--start] [--confirm] [--override-preflight]
+uv run slicemate_mcp.py --cli control pause|resume|stop|start|delete [file] [--confirm]
+uv run slicemate_mcp.py --cli wait finished 1800
+uv run slicemate_mcp.py --cli cam [max_width]
+uv run slicemate_mcp.py --cli backup [--save --confirm]
+uv run slicemate_mcp.py --cli check [--write]
+uv run slicemate_mcp.py --cli feedback 4 good adhesion, slight stringing
+uv run slicemate_mcp.py --cli mesh
+uv run slicemate_mcp.py --cli orient [index] [--apply --confirm]
+uv run slicemate_mcp.py --cli objsettings [file.3mf]
+uv run slicemate_mcp.py --cli objlive [index]
+uv run slicemate_mcp.py --cli objset 1 perimeter_speed 90 [--dry-run]
+uv run slicemate_mcp.py --cli risk [file.gcode] [max_flow]
+uv run slicemate_mcp.py --cli metrics [file.gcode]
+uv run slicemate_mcp.py --cli diagnose stringing [--no-live]
+uv run slicemate_mcp.py --cli inspect [file.gcode|file.3mf]
+uv run slicemate_mcp.py --cli recommend outdoor [material=ASA] [variant="COREONE HF0.4"] [--no-live]
+uv run slicemate_mcp.py --cli filaments prusament pla variant="COREONE HF0.4"
+uv run slicemate_mcp.py --cli printables spool holder [order=popular] [limit=10] [free]
+uv run slicemate_mcp.py --cli pmodel 3161
+uv run slicemate_mcp.py --cli pdownload 3161 [file.stl ...] [--confirm]
+uv run slicemate_mcp.py --cli plate a.stl:3 b.stl [export=gcode] [config=..] [fill_density=20%]
+uv run slicemate_mcp.py --cli slicefile part.stl [config.gcode|.3mf|.ini|profile] fill_density=20%
+uv run slicemate_mcp.py --cli ini my_profile [base.gcode|.3mf|.ini] fill_density=20% ironing=on
+uv run slicemate_mcp.py --cli pp part.gcode '[{"type": "pause", "z": 8.0, "message": "Insert magnets"}]'
+```
+
+## G-code post-processing, risk report and binary G-code
+
+Post-processing and the risk report need ASCII `.gcode`. PrusaSlicer writes binary `.bgcode` only when both switches are on: Preferences > Other > "Use binary G-code when the printer supports it" and Printer Settings > General > "Supports binary G-code". Switch either of them off to export ASCII. A bgcode converter library would make this unnecessary, but Prusa publishes no official Python package, only third-party ones, so none is included.
+
+## PrusaLink setup (printer_status)
+
+The password is never stored in clear text. It goes into the Windows Credential Manager, encrypted with your Windows login (DPAPI), and the MCP reads it at runtime.
+
+1. Store the password once. `cmdkey` asks for it at a hidden prompt; nothing is shown or written to a file:
+
+   ```powershell
+   cmdkey /generic:PrusaLink /user:maker /pass
+   ```
+
+   The printer shows user and password under Settings > Network > PrusaLink. To use an API key instead: `cmdkey /generic:PrusaLink /user:apikey /pass` and enter the key.
+2. Create `prusalink.json` in this folder with only the address: `{"host": "192.168.x.y"}`
+3. Check: `uv run slicemate_mcp.py --cli printer`
+
+### Printer actions: switch and one-time code (since 1.20.0)
+
+- **Switch:** upload, start, pause, resume, stop and delete are refused until `prusalink.json` has `"printer_control": true`. Without it, not even a request goes to the printer.
+- **One-time code:** the first call (without confirm) shows a 6-digit code as a Windows notification on this PC; Claude never sees it. Type the code into the chat as your OK. It is valid for 5 minutes, only for exactly that action (file version, start flag, job), once, with 3 tries.
+- Before a code is issued, the Windows switches that would hide it are checked (Settings > System > Notifications, the group policy "Turn off toast notifications", the switch for Windows PowerShell, which sends the toast). If one is off, no code is issued and the answer names the switch. Do not disturb cannot be read; the toast is then in the notification centre (Win+N).
+- **Preflight (since 1.33.0):** an upload with start first runs `print_preflight`. A block (printer busy, other filament or nozzle on the printer, high risk findings) stops it before any code is issued or any request goes to the printer; the answer lists the checks. `override_preflight=true` (CLI `--override-preflight`) continues anyway, the confirmation then shows the overridden blockers. An upload without start is not checked. Empty filament on the printer (`---`) is only a warning.
+- `"control_code": false` turns the codes off (then `confirm=true` alone). The CLI needs the switch and `--confirm`, but no code.
+
+Example: `{"host": "192.168.x.y", "printer_control": true}`
+
+To change the password, run step 1 again. To remove it: `cmdkey /delete:PrusaLink`. A `password` in `prusalink.json` still works, but `printer_status` then warns that it is stored in clear text.
+
+## Printer camera (printer_camera)
+
+1. Switch the stream on: Prusa App > printer > camera settings > "RTSP stream on local network". The stream is `rtsp://<camera IP>/live`, port 554, no login.
+2. Add it to `prusalink.json`: `"camera_rtsp": "rtsp://192.168.x.y/live"` (or only `"camera_host": "192.168.x.y"`).
+3. Check: `uv run slicemate_mcp.py --cli cam`
+
+ffmpeg runs without a shell and without a console window; only `rtsp://` sources are accepted.
+
+## Settings in the script
+
+All values you may want to change are in the block **USER SETTINGS (edit here)** at the top of `slicemate_mcp.py`; every other constant follows right below it (version / files and folders, fixed values and tables, runtime state). Use a decimal point in the script.
+
+| Variable | Initial value | Meaning |
+|---|---|---|
+| `PRICE_KWH` | 0.339 | electricity price per kWh incl. VAT (EUR), default for `print_cost` and `compare_variants` |
+| `POWER_W` | PLA 90, PETG 100, PCTG 100, FLEX 90, ABS 110, ASA 110, HIPS 110, PC 120, PA 120, PP 100 | average printer power while printing (W) per filament type; PLA / ABS are Prusa's CORE One figures, the rest MCP estimates (replace with your own measurements) |
+| `POWER_W_OTHER` | 100 | power for filament types not in `POWER_W` |
+| `FLOW_FALLBACK` | per material | max volumetric flow when a profile sets none (risk report) |
+| `CODE_TTL_S`, `CODE_MAX_TRIES` | 300, 3 | one-time code lifetime and wrong attempts |
+| `UPLOAD_RATE_KBS`, `UPLOAD_BACKGROUND_KB` | 15, 1024 | upload timeout rate, size limit for background uploads |
+| `CAMERA_PORT`, `CAMERA_TIMEOUT_S` | 554, 15 | printer camera |
+| `PRUSASLICER_EXE` | 3 paths | where `prusaslicer_start` looks for PrusaSlicer |
+| `SLICE_INFO_WAIT_S`, `CACHE_MAX_ENTRIES`, `PRINTABLES_MAX_MB` | 120, 40, 500 | slicing wait, preset cache size, download limit |
+| `PRINT_RES`, `THIN_MAX_ROWS` | 0.05, 4000 | printability check resolution |
+
+**Regional settings:** numbers you give to the tools or the CLI may use a decimal comma or point (`0,2` = `0.2`, `33,9 ct`, `1.234,5`). A setting written into PrusaSlicer is always sent with a point (PrusaSlicer would ask about a comma in a dialog); lists such as `0.4,0.4` (two extruders) are never changed.
+
+## Tests
+
+Open a saved project in PrusaSlicer, then run:
+
+```powershell
+$w='--with'; $a=@($w,'mcp<2',$w,'winrt-runtime',$w,'winrt-Windows.Foundation',$w,'winrt-Windows.Foundation.Collections',
+  $w,'winrt-Windows.Media.Ocr',$w,'winrt-Windows.Graphics.Imaging',$w,'winrt-Windows.Storage.Streams',$w,'winrt-Windows.Globalization')
+uv run -q @a python test_live.py            # all tests (about 5 min)
+uv run -q @a python test_live.py --offline  # only the tests without PrusaSlicer
+uv run -q @a python test_live.py --only reset,basics   # only these test groups (names as in run(...))
+```
+
+Rule since 2026-11-28: after a change only the groups of that feature run; the full suite runs after every third feature.
+
+Groups that need no PrusaSlicer window (`printables live`, `filament db live`, `inspect live`) also run with `--only` while PrusaSlicer is closed, so it never has to be started just for them.
+
+Long runs from another program (for example detached via `Invoke-CimMethod Win32_Process Create`) need the `--with` list above and an empty `VIRTUAL_ENV` (`set VIRTUAL_ENV= && uv run -q ... python -u test_live.py`): otherwise uv may use a foreign virtual environment without `mcp` / winrt (found 2026-11-28).
+
+Object changes (move / scale / size) leave PrusaSlicer's unsaved marker even when undone, so the `transform` live test writes only with `--allow-dirty` or on a project that already has unsaved changes; otherwise it skips with that reason. All values are restored either way.
+
+Every live change is restored. At the end, the unsaved-changes flag must be unchanged and no dialog may be open.
+
+## How it finds and changes settings (short)
+
+1. **Field to key:** every PrusaSlicer field tooltip ends with `parameter name : <key>`. The tooltips are read from PrusaSlicer's memory (`TTM_ENUMTOOLS` / `TTM_GETTEXT`).
+2. **Where:** `settings_index.json` says which tab and page. The tab is selected with a posted click on the top bar, and the page with `TVM_SELECTITEM`.
+3. **Write:** the method depends on the field type.
+   - Text fields: `WM_SETTEXT` + Enter.
+   - Checkboxes: `BM_CLICK`. Their state is read from an image of the control, because they are owner-drawn.
+   - Choice lists: open the list, find the entry with OCR, click it once.
+4. **Safety:** before and after each input, open dialogs are checked. A dialog stops everything and is reported.
+
+## Rebuilding the manual (new PrusaSlicer version)
+
+```powershell
+# 1. sources of the new version (no full clone needed)
+git clone --filter=blob:none --no-checkout https://github.com/prusa3d/PrusaSlicer.git ps
+cd ps
+git show version_X.Y.Z:src/libslic3r/PrintConfig.cpp > ..\manual_builder\PrintConfig.cpp
+git show version_X.Y.Z:src/slic3r/GUI/ConfigManipulation.cpp > ..\manual_builder\ConfigManipulation.cpp
+git show version_X.Y.Z:src/slic3r/GUI/Tab.cpp > ..\manual_builder\Tab.cpp
+cd ..\manual_builder
+# 2. update rules.py by hand from ConfigManipulation.cpp / Tab.cpp (diff against the old version)
+# 3. fresh GUI locations from the installed PrusaSlicer
+uv run ..\slicemate_mcp.py --cli index
+# 4. build
+python parse_printconfig.py PrintConfig.cpp defs.json
+python build_manual.py --defs defs.json --index ..\settings_index.json --out ..\prusaslicer_manual.json --version X.Y.Z
+```
+
+Then set `MANUAL_VERSION` in `slicemate_mcp.py` and run the tests. `build_manual.py` lists:
+
+- note keys that don't exist (typos in `notes.py`);
+- GUI keys without a manual entry. `Normal_legend`, `Stealth_legend` and `extruders_count` are known GUI-only keys and can be ignored.
+
+| Builder file | Content |
+|---|---|
+| `parse_printconfig.py` | PrintConfig.cpp -> `defs.json` (559 options in 2.9.7) |
+| `rules.py` | Enable conditions (`R`), warning dialogs (`WARNINGS`), general rules |
+| `notes.py` | Practical notes per setting (Claude's guidance, not official) |
+| `build_manual.py` | Merges everything, adds filament overrides, machine limits and `gui_access` |
+
+## Troubleshooting
+
+| Symptom | Cause / fix |
+|---|---|
+| `prusaslicer_running: false` | PrusaSlicer not open; start it and open a project |
+| `dialog_open: true` | PrusaSlicer shows a dialog; answer it in PrusaSlicer, then try again |
+| `field is greyed out` | Another setting disables it; see `enabled_when` in the result |
+| `not found in the GUI` | Expert mode off, or hidden by another setting; switch to Expert mode |
+| Preset not found / ambiguous | Use the full name from `list_presets`; OCR may misspell (CF10 -> CFIO) |
+| Server does not start in Claude | Check the log file; run `uv run slicemate_mcp.py --version` in a terminal |
+| `printer_camera`: camera not reachable | Camera offline or RTSP switched off in the Prusa App; check `camera_rtsp` |
+| `printer_camera`: ffmpeg not found | Install ffmpeg (`winget install Gyan.FFmpeg`), then restart the Claude app |
+| Wrong settings after a PrusaSlicer update | Delete `settings_index.json` or call `rebuild_index`; run the tests |
+
+## Contributing and security
+
+Issues and pull requests are welcome. Please run the offline tests before a pull request. Never post `prusalink.json`, passwords, one-time codes or your printer's address in an issue.
+
+## License
+
+[GNU AGPL v3](LICENSE) or later. Copyright (C) 2026 gitCyrano5623.
+
+`prusaslicer_manual.json`, `manual_builder/defs.json` and the rules in `manual_builder/rules.py` are derived from the [PrusaSlicer](https://github.com/prusa3d/PrusaSlicer) sources (AGPL v3, Copyright Prusa Research and contributors).
+
+Changes per version: [CHANGELOG.md](CHANGELOG.md).

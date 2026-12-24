@@ -1,0 +1,25 @@
+recipes/*
+!recipes/sofa-riser-strong.json
+# private: printer address, optional clear-text login
+prusalink.json*
+# created by the server while you use it
+backups/
+calibration/
+downloads/
+models/
+previews/
+profiles/
+screenshots/
+slices/
+snapshots/
+preset_cache.json*
+print_feedback.jsonl*
+spools.json*
+*.log
+# PrusaSlicer sources fetched for the manual build
+manual_builder/*.cpp
+# Python and local leftovers
+__pycache__/
+.venv/
+probe/
+_to_delete/

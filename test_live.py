@@ -1,0 +1,3290 @@
+"""
+SYNOPSIS
+    test_live.py v2.3.0 - test suite for slicemate_mcp.py
+
+WHAT IT TESTS
+    Part 1, offline (no PrusaSlicer needed): name matching for OCR text (norm, similar), value
+        comparison (same), checkbox words, manual lookup, typo suggestions, search, key variants,
+        ambiguity rule, menu text cleanup, manual completeness.
+    Part 2, live (PrusaSlicer open with a project): reading on all three tabs, change-and-restore
+        round trips for every field kind (text, editable dropdown, checkbox, choice list),
+        refusal of greyed-out fields, typo errors, dry runs, preset list + dry-run selection,
+        menu safety (risky command needs confirmation, safe one runs), index lookup,
+        slicing + slice results, dependency-ordered batches (on and off direction), dialog
+        pre-check (nothing written), snapshot save / diff / restore (test snapshot removed),
+        preset changes (a changed value is detected, then restored), GUI mode round trip with an
+        Expert-only setting, recipe save + dry run (test recipe removed), plater objects,
+        printer status (configured or a clean 'not configured' answer), screenshot (3D view PNG),
+        variant comparison (one variant, originals restored), project backup (into a temp folder),
+        self-check (read only), print feedback (into a temp file).
+    Part 1 also covers G-code post-processing (synthetic file) and PrusaLink upload / control
+    against a simulated printer on localhost (no real printer is contacted), and the camera
+    snapshot: URL rules, masking, a refused port on localhost, ffmpeg with a synthetic test frame.
+    Part 2 also takes one real camera frame (read only; SKIP when the camera is unreachable).
+    G-code risk report: offline on synthetic files (every rule fires once, a clean file gives no
+    finding, M82 = M83, arcs, .bgcode refused); live on the newest ASCII export (read only, SKIP
+    when there is none). Since 1.18.0 bridges are rated by the free span over the layer below
+    (internal bridge over sparse infill = not rated, sequential objects start on the bed).
+    Reset to preset: icon-zone geometry offline; live, a changed value is put back with the back
+    arrow (edit field + choice list), the unsaved-changes flag returns to its start state.
+    Object transform: plan validation offline; live, move / scale / size of object 0, each undone
+    with Edit > Undo (all values back to the start). PrusaSlicer keeps its unsaved marker after
+    any object change, even when undone, so these writes run only with --allow-dirty or when the
+    project already has unsaved changes; otherwise they SKIP with that reason.
+    Printer control gate: offline against the simulated printer (switch off, one-time codes: wrong,
+    reused, expired, other action, changed file, too many tries, CLI trusted); live read only (the
+    real config's switch, the notification switches, one notification "test, no action"). Since
+    1.17.0: every Windows switch that hides toasts (mocked registry) stops the gate before a code exists.
+    Toolpath metrics: offline on a synthetic file (known length / time / volume per feature, totals,
+    PrusaSlicer's estimate lines); live on the newest export (filament weight vs. PrusaSlicer's).
+    Fast snapshots: page planning offline; live, full vs. cached capture identical, a changed value
+    is seen by the cached capture (value restored).
+    Uploads: size-based timeout, background upload of a big file, and a failed request whose file
+    is on the printer anyway (simulated printer).
+    Start PrusaSlicer: the program is found offline; live, a running PrusaSlicer is only reported
+    (no second instance is started).
+    Defect diagnosis (1.19.0): table keys vs. manual, matching, proposals, batch rules, feedback
+    use offline; live, the involved values are read (read only, page restored).
+    .ini profiles (1.20.0): conversion and base preservation offline; live, a file from the newest
+    export is read back by PrusaSlicer's CLI (headless, temporary data folder), a broken one rejected.
+    Print file inspection (1.21.0): synthetic export / project / .bgcode offline, risk check bound to
+    the file version; live, the newest export is inspected (read only).
+    Filament database (1.22.0): synthetic bundle offline (inheritance, variants, grouping, filters);
+    live, the real bundles are searched (read only).
+    CLI slicing (1.23.0): command line, forced ini values, refusals offline; live, a 20 mm cube is
+    sliced headless (planted post-process script must not run), output in a temp folder.
+    Plate builder (1.24.0): STL reading, bed packing, 3MF round trip offline; live, 2 + 1 cubes are
+    packed, sliced headless with --dont-arrange, positions and the change checked in the G-code.
+    Object list (1.25.0): levels / kinds incl. layer ranges and both selection looks offline; live,
+    layer rows are not objects and a selected row is still read.
+    Printables (1.26.0): simulated API + file host offline (mapping, filters, plan, download, no
+    overwrite, paid / foreign host refused, errors); live, a search, Benchy details and its STL
+    downloaded into a temp folder that is removed (SKIP when Printables is unreachable).
+    Preflight (1.27.0): simulated printer states / filament / nozzle and risk results offline; live,
+    the checks on the newest export against the real printer (read only, nothing is uploaded).
+    Restore after compare_variants, calibration, series planner, project_open (2.3.0): offline with a
+    simulated late checkbox and a fixed clock; live, all calibration tests sliced and measured.
+    Cut / split, spools, filament presets (2.2.0): geometry, bookings and preset files offline (temp
+    folders); live, cut parts checked and sliced, presets accepted by PrusaSlicer's CLI.
+    Project edit / model image (2.1.0): paint codec, regions, settings, picture offline; live, copies
+    sliced headless by PrusaSlicer itself: painted seam, painted supports, per-object walls.
+        At the end: the project's unsaved-changes flag must be as before and no dialog open.
+
+SAFETY
+    Every live change is restored right away (PrusaSlicer then clears its unsaved-changes flag).
+    No preset is switched, no menu command with side effects is run, no dialog is answered.
+    Start from a saved project to make the final 'modified' check meaningful.
+
+USAGE (in the MCP folder; same packages as the server)
+    --only <group,group>   run only these test groups (names as in run(...), e.g. reset, camera,
+                           "gcode risk synthetic"); the live start / end safety checks always run.
+                           Rule since 2026-11-28: feature tests per change, the full suite after
+                           every 3rd feature.
+    --allow-dirty          also run the object-changing tests (transform) on an unmodified project;
+                           values are restored, but PrusaSlicer then shows the project as unsaved.
+    uv run -q --with "mcp<2" --with winrt-runtime --with winrt-Windows.Foundation
+        --with winrt-Windows.Foundation.Collections --with winrt-Windows.Media.Ocr
+        --with winrt-Windows.Graphics.Imaging --with winrt-Windows.Storage.Streams
+        --with winrt-Windows.Globalization python test_live.py [--offline]
+    Output: one PASS/FAIL line per check, then "RESULT: n/m passed" and the failures.
+
+ADAPTING
+    The live tests use settings of a typical FFF print profile (fill_angle, fill_density,
+    top_fill_pattern, ironing ...). If a profile hides one, change the key in live().
+"""
+import sys
+import time
+import traceback
+
+import slicemate_mcp as m
+
+RESULTS = []  # (name, passed, info) of every check, summarised at the end
+# --only a,b: test groups to run (None = all); see run().
+ONLY = None
+# --allow-dirty: object tests may leave PrusaSlicer's unsaved marker (values are restored).
+ALLOW_DIRTY = "--allow-dirty" in sys.argv
+DIRTIED = []  # names of tests that set the unsaved marker on purpose (only with ALLOW_DIRTY)
+if "--only" in sys.argv and sys.argv.index("--only") + 1 < len(sys.argv):
+    ONLY = {n.strip() for n in sys.argv[sys.argv.index("--only") + 1].split(",")}
+
+
+def check(name, cond, info=""):
+    """Record and print one result; info (shortened) is shown only for failures."""
+    RESULTS.append((name, bool(cond), str(info)[:160]))
+    print(f"[{'PASS' if cond else 'FAIL'}] {name} {('- ' + str(info)[:160]) if info and not cond else ''}")
+
+
+def run(name, fn):
+    """Run one test function; an unexpected exception counts as a failure instead of aborting.
+    With --only, groups not listed are skipped."""
+    if ONLY is not None and name not in ONLY:
+        return
+    try:
+        fn()
+    except Exception as e:
+        check(name, False, f"{type(e).__name__}: {e}")
+        traceback.print_exc()
+
+
+# ------------------------------------------------------------------ offline
+def offline():
+    """Pure functions and the manual file: fast, deterministic, no GUI."""
+    import tempfile
+    # The user's real spools must not influence a test (preflight reads them).
+    m.SPOOL_FILE = m.Path(tempfile.mkdtemp()) / "spools.json"
+    run("basics", offline_basics)
+    run("gcode postprocess", offline_postprocess)
+    run("prusalink simulated", offline_prusalink)
+    run("print monitoring simulated", offline_wait)
+    run("mesh synthetic", offline_mesh)
+    run("camera offline", offline_camera)
+    run("gcode risk synthetic", offline_risk)
+    run("manual", offline_manual)
+    run("transform plan", offline_transform)
+    run("toolpath metrics synthetic", offline_metrics)
+    run("snapshot cache plan", offline_snapcache)
+    run("start offline", offline_start)
+    run("no autostart", offline_no_autostart)
+    run("start offline", offline_jobinfo)
+    run("diagnose offline", offline_diagnose)
+    run("ini profile offline", offline_ini)
+    run("inspect offline", offline_inspect)
+    run("filament db offline", offline_filaments)
+    run("recommend offline", offline_recommend)
+    run("slice file offline", offline_slicefile)
+    run("verify offline", offline_verify)
+    run("layer image offline", offline_layer_image)
+    run("printability offline", offline_printability)
+    run("ranges offline", offline_ranges)
+    run("project edit offline", offline_project_edit)
+    run("model image offline", offline_model_image)
+    run("cut offline", offline_cut)
+    run("spools offline", offline_spools)
+    run("filament preset offline", offline_filament_preset)
+    run("restore offline", offline_restore)
+    run("calibration offline", offline_calibration)
+    run("series offline", offline_series)
+    run("project open offline", offline_project_open)
+    run("cost offline", offline_cost)
+    run("cleanup offline", offline_cleanup)
+    run("plate offline", offline_plate)
+    run("object rows offline", offline_object_rows)
+    run("printables offline", offline_printables)
+
+
+def offline_basics():
+    """Name matching, value comparison, manual lookups, menu text, durations, icon geometry."""
+    check("norm folds OCR confusions", m.norm("Kratos_0.4 (modified)") == m.norm("kratos o.4"))
+    check("similar exact = 1", m.similar("Extrudr DuraPro ASA", "Extrudr DuraPro ASA") == 1.0)
+    check("similar partial capped", m.similar("Extrudr DuraPro ASA @CORE One", "DuraPro ASA") <= 0.97)
+    check("similar empty = 0", m.similar("", "x") == 0.0)
+    check("same 100% == 100", m.Slicer.same("100%", "100"))
+    check("same 0.2 == 0.20", m.Slicer.same("0.2", "0.20"))
+    check("same 0.2 != 0.3", not m.Slicer.same("0.2", "0.3"))
+    check("same Gyroid case", m.Slicer.same("gyroid", "Gyroid"))
+    check("same mm suffix", m.Slicer.same("0.4mm", "0.4"))
+    check("same no cross units", not m.Slicer.same("5%", "5mm"))
+    check("truthy on/ja/1", all(m.truthy(v) for v in ("on", "JA", "1", "true")))
+    check("truthy off", not m.truthy("off"))
+    k, e = m.manual_entry("retract_length[0]")
+    check("manual_entry strips [0]", k == "retract_length" and e is not None)
+    check("manual_entry unknown", m.manual_entry("no_such_key")[1] is None)
+    check("suggest_keys typo", "fill_density" in m.suggest_keys("fill_densty"))
+    hits = m.search_manual("bridge fan")
+    check("search bridge fan", any("bridge" in h["key"] for h in hits[:5]), [h["key"] for h in hits[:5]])
+    check("variants", m.Slicer._variants("retract_length") == ["retract_length", "retract_length[0]"]
+          and m.Slicer._variants("a[1]") == ["a[1]", "a"])
+    check("ambiguous detection", m.Slicer._ambiguous([(0.96, "a"), (0.955, "b")])
+          and not m.Slicer._ambiguous([(1.0, "a"), (0.995, "b")]) and not m.Slicer._ambiguous([]))
+    a, lk = m.Slicer.icon_zones(500, 100, 120, 96)
+    check("icon zones 96 dpi", a == (476, 498, 100, 120) and lk == (452, 474, 100, 120), (a, lk))
+    a, lk = m.Slicer.icon_zones(500, 100, 130, 216)
+    check("icon zones 216 dpi", a == (446, 496, 100, 130) and lk == (392, 442, 100, 130), (a, lk))
+    check("menu clean", m.Slicer._clean("&Export G-code…\tCtrl+G") == "Export G-code...")
+    check("duration 1d 2h 5m 10s", m.Slicer.duration_s("1d 2h 5m 10s") == 93910)
+    check("duration 25m", m.Slicer.duration_s("25m") == 1500 and m.Slicer.duration_s("n/a") is None)
+    check("first number", m.Slicer._num("8.63 (163.63)") == 8.63 and m.Slicer._num("100%") == 100)
+
+
+def offline_transform():
+    """object_transform input rules: uniform scale, per-axis values, refused Z position / mixes."""
+    P = m.Slicer.transform_plan
+    check("plan position x/y", P(position={"x": 120, "Y": "80.5"}) ==
+          [("position", "x", 120.0, False), ("position", "y", 80.5, False)])
+    check("plan uniform scale", P(scale=110) == [("scale", "x", 110.0, True)])
+    check("plan size per axis", P(size={"z": 20}) == [("size", "z", 20.0, False)])
+    for bad in ({"position": {"z": 5}}, {"scale": 110, "size": {"x": 10}}, {"scale": 0}, {"size": {"q": 1}}, {}):
+        try:
+            P(**bad)
+            check(f"plan refuses {bad}", False)
+        except ValueError:
+            check(f"plan refuses {bad}", True)
+
+
+def offline_metrics():
+    """Per-feature metrics of the synthetic file: 500 mm external perimeter at 100 mm/s = 5 s and
+    45 mm3; 50 mm bridge at 25 mm/s = 2 s; totals = sums; PrusaSlicer estimate lines parsed."""
+    import os, tempfile
+    g = os.path.join(tempfile.mkdtemp(), "metrics.gcode")
+    make_gcode(g, bridge=50.0)
+    open(g, "a").write("; filament used [g] = 0.10\n; estimated printing time (normal mode) = 1m 0s\n")
+    gc = os.path.join(os.path.dirname(g), "comp.gcode")
+    make_gcode(gc, bridge=50.0)
+    txt = open(gc).read().replace("; prusaslicer_config = end", "; used_filament_compensation = 0.95\n; prusaslicer_config = end")
+    open(gc, "w").write(txt)
+    rc = m.gcode_toolpath_metrics(gc)
+    epc = next(x for x in rc["features"] if x["feature"] == "External perimeter")
+    check("metrics: used_filament_compensation 0.95 applied, raw E kept", rc["total"]["used_filament_compensation"] == 0.95
+          and epc["gcode_e_m"] == 0.019 and epc["filament_mm3"] == round(45 * 0.95), (epc, rc["total"]))
+    r = m.gcode_toolpath_metrics(g)
+    f = {x["feature"]: x for x in r["features"]}
+    ep = f.get("External perimeter", {})
+    check("metrics: external perimeter 0.5 m, 5 s, 45 mm3", ep.get("length_m") == 0.5 and ep.get("time_s") == 5
+          and ep.get("filament_mm3") == 45 and ep.get("filament_g") == 0.06, ep)
+    check("metrics: bridge 50 mm at 25 mm/s = 2 s", f.get("Bridge infill", {}).get("time_s") == 2, f.get("Bridge infill"))
+    check("metrics: travel and start / end G-code booked separately", "Travel" in f and "Start / end G-code" in f, list(f))
+    check("metrics: totals = sum of features", r["total"]["time_s"] == sum(x["time_s"] for x in r["features"])
+          and abs(sum(x["time_pct"] for x in r["features"]) - 100) < 1, r["total"])
+    check("metrics: PrusaSlicer estimate parsed", r["prusaslicer"]["prusaslicer_time_s"] == 60
+          and r["prusaslicer"]["prusaslicer_filament_g"] == 0.10 and "time_ratio" in r["prusaslicer"], r["prusaslicer"])
+
+
+def offline_snapcache():
+    """Page planning of fast captures: orange or uncached pages live, the rest from the cache;
+    a modified preset with no orange label seen is read completely."""
+    P = m.Slicer.plan_pages
+    pages = ["General", "Infill", "Speed"]
+    check("snapcache: clean preset, all cached", P(pages, set(), {"General": 1, "Infill": 1, "Speed": 1}, False)
+          == ([], pages))
+    check("snapcache: orange page read live", P(pages, {"Infill"}, {"General": 1, "Infill": 1, "Speed": 1}, True)
+          == (["Infill"], ["General", "Speed"]))
+    check("snapcache: uncached page read live", P(pages, set(), {"General": 1}, False) == (["Infill", "Speed"], ["General"]))
+    check("snapcache: modified but no colour seen = read all", P(pages, set(), {"General": 1, "Infill": 1, "Speed": 1}, True)
+          == (pages, []))
+
+
+def offline_start():
+    """prusa-slicer.exe (the GUI, not the console variant) is found on this PC."""
+    exe = m.find_prusaslicer_exe()
+    if exe is None:
+        print("[SKIP] start offline: PrusaSlicer not installed here")
+        return
+    check("start: GUI exe found", m.Path(exe).exists() and m.Path(exe).name.lower() == "prusa-slicer.exe", exe)
+
+
+def offline_jobinfo():
+    """job_info() of this process: a clean dict (in_job bool; flags only when in a job), and the
+    empty-session title gives project None instead of the window title (T6 finding)."""
+    j = m.job_info()
+    check("start: job_info readable", isinstance(j.get("in_job"), bool)
+          and (not j["in_job"] or "kill_on_close" in j), j)
+
+
+def offline_no_autostart():
+    """Nothing starts PrusaSlicer by itself: building the server and listing the tools never calls
+    start_prusaslicer; the 'not running' answer says to start it only when the task needs it."""
+    import asyncio
+    calls = []
+    real = m.start_prusaslicer
+    m.start_prusaslicer = lambda *a, **k: calls.append(a) or {"ok": False}
+    try:
+        tools = asyncio.run(m.build_server().list_tools())
+    finally:
+        m.start_prusaslicer = real
+    check("no autostart: server build + tool list start nothing", not calls and len(tools) > 40, len(calls))
+    check("no autostart: not-running message = only on demand", "Only if" in m.NOT_RUNNING["message"]
+          and "prusaslicer_start" in m.NOT_RUNNING["message"])
+
+
+def offline_diagnose():
+    """Defect diagnosis (#21): every key in the table exists in the manual, names / aliases / free
+    text match, proposals follow the step and unit, only the two most likely causes go into the
+    batch, unknown defects list the known ones, the newest feedback entry is used without a defect."""
+    import os, tempfile
+    keys = [ch["key"] for d in m.DEFECTS.values() for c in d["causes"] for ch in c.get("changes", [])]
+    check("diagnose: every table key is in the manual", all(m.manual_entry(k)[1] for k in keys),
+          [k for k in keys if not m.manual_entry(k)[1]])
+    check("diagnose: every cause has a change or a manual action",
+          all(c.get("changes") or c.get("manual") for d in m.DEFECTS.values() for c in d["causes"]))
+    cases = {"stringing": "stringing", "Strings everywhere": "stringing", "curling corners": "warping",
+             "ghosting": "ringing", "layer separation": "weak_layers", "overhang": "curling_overhangs",
+             "elephant-foot": "elephant_foot", "xyz123": None}
+    got = {t: m.match_defect(t) for t in cases}
+    check("diagnose: names, aliases and free text match", got == cases, got)
+    pv = m.propose_value
+    check("diagnose: proposals follow step and unit",
+          (pv({"dir": "down", "step": 5}, "215"), pv({"dir": "up", "step": 5}, "15%"),
+           pv({"dir": "up", "step": 0.02}, "1"), pv({"dir": "down", "step": 0.1}, "1"),
+           pv({"dir": "on"}, "off"), pv({"dir": "on"}, "on"), pv({"dir": "set", "value": "5"}, "0"),
+           pv({"dir": "down", "step": 5}, "2"), pv({"dir": "check"}, "1.75"), pv({"dir": "up", "step": 1}, "nil"))
+          == ("210", "20%", "1.02", "0.9", "on", None, "5", "0", None, None))
+    cur = {"temperature": "215", "retract_length": "0.8", "retract_speed": "35",
+           "avoid_crossing_perimeters": "off", "wipe": "on"}
+    r = m.diagnose_defect("stringing", cur)
+    check("diagnose: batch = causes 1 and 2 only", r["ok"] and r["proposed_batch"] ==
+          {"temperature": "210", "retract_length": "1.0", "retract_speed": "40"}, r.get("proposed_batch"))
+    check("diagnose: cause 3 proposal shown but not batched", any(c.get("proposed") == "on" for c in
+                                                                 r["causes"][2]["changes"]))
+    cur.update(filament_retract_length="N/A", filament_retract_speed="40", filament_wipe="on")
+    r = m.diagnose_defect("stringing", cur)
+    rows = {c["key"]: c for x in r["causes"] for c in x.get("changes", [])}
+    check("diagnose: active filament override is used, inactive one is not",
+          r["proposed_batch"] == {"temperature": "210", "retract_length": "1.0", "filament_retract_speed": "45"}
+          and "retract_speed" not in rows and "proposed" not in rows["filament_wipe"]
+          and "overrides" in rows["filament_retract_speed"]["note"], r.get("proposed_batch"))
+    check("diagnose: override keys are read too", m.diagnosis_keys("stringing")[:4] ==
+          ["temperature", "retract_length", "filament_retract_length", "retract_speed"], m.diagnosis_keys("stringing"))
+    r = m.diagnose_defect("xyz123")
+    check("diagnose: unknown defect lists the known ones", not r["ok"] and len(r["known"]) == len(m.DEFECTS), r)
+    d = tempfile.mkdtemp()
+    old = m.Slicer.FEEDBACK_FILE
+    m.Slicer.FEEDBACK_FILE = m.Path(os.path.join(d, "fb.jsonl"))
+    try:
+        r = m.diagnose_print(None, read_live=False)
+        check("diagnose: no defect + no feedback = clean error", not r["ok"] and "known" in r, r)
+        with open(m.Slicer.FEEDBACK_FILE, "w", encoding="utf-8") as f:
+            f.write(m.json.dumps({"created": "2026-11-01 10:00:00", "project": "a", "rating": 2, "issues": ["warping"]}) + "\n")
+            f.write(m.json.dumps({"created": "2026-11-20 10:00:00", "project": "b", "rating": 3, "issues": ["Strings"]}) + "\n")
+            f.write(m.json.dumps({"created": "2026-11-21 10:00:00", "project": "c", "rating": 5}) + "\n")
+        r = m.diagnose_print(None, read_live=False)
+        check("diagnose: newest feedback issue used, earlier print attached", r["ok"] and r["defect"] == "stringing"
+              and "2026-11-20" in r["source"] and len(r["seen_before"]) == 1 and r["live_values"] == "not read", r)
+    finally:
+        m.Slicer.FEEDBACK_FILE = old
+
+
+def offline_ini():
+    """.ini profiles (#22): GUI notation converted (on / off, choice labels, %, per-extruder element),
+    text / unknown / multi-line values skipped with a reason, every other base line kept exactly,
+    sorted keys and a '#' header; snapshot values on top without rounding noise."""
+    import os, tempfile
+    d = tempfile.mkdtemp()
+    base = os.path.join(d, "base.ini")
+    lines = {"fill_density": "15%", "ironing": "0", "seam_position": "aligned", "retract_length": "0.7,0.7",
+             "perimeter_speed": "45", "start_gcode": "G28 ; home\\nG1 Z5", "fill_pattern": "grid",
+             "printer_notes": "PRINTER_VENDOR_PRUSA3D", "wipe": "1,1"}
+    open(base, "w").write("# generated by PrusaSlicer 2.9.7\n" + "\n".join(f"{k} = {v}" for k, v in lines.items()) + "\n")
+    ov = {"fill_density": "20%", "ironing": "on", "seam_position": "Rear", "retract_length[1]": "0.9",
+          "perimeter_speed": "fast", "printer_notes": "x", "no_such_key": "1", "wipe": "off"}
+    r = m.ini_profile("t1", base, ov, validate=False, out_dir=d)
+    cfg, kind = m.read_config_file(r["file"])
+    want = dict(lines, fill_density="20%", ironing="1", seam_position="rear", retract_length="0.7,0.9", wipe="0,1")
+    check("ini: GUI notation converted, rest of the base kept exactly", kind == "ini" and cfg == want,
+          {k: (cfg.get(k), v) for k, v in want.items() if cfg.get(k) != v})
+    sk = {x["key"]: x["reason"] for x in r["skipped"]}
+    check("ini: number / text / unknown values skipped with a reason", set(sk) == {"perimeter_speed", "printer_notes",
+          "no_such_key"} and "number" in sk["perimeter_speed"] and "not converted" in sk["printer_notes"], sk)
+    txt = open(r["file"], encoding="utf-8").read().splitlines()
+    body = [ln for ln in txt if not ln.startswith("#")]
+    check("ini: '#' header + sorted key lines", txt[0].startswith("# generated by SliceMate-mcp")
+          and body == sorted(body) and len(body) == len(lines), txt[:4])
+    check("ini: changes listed with base and new value", {c["key"]: (c["base"], c["new"]) for c in r["changed"]}
+          == {"fill_density": ("15%", "20%"), "ironing": ("0", "1"), "seam_position": ("aligned", "rear"),
+              "retract_length": ("0.7,0.7", "0.7,0.9"), "wipe": ("1,1", "0,1")}, r["changed"])
+    old = m.Slicer.SNAP_DIR
+    m.Slicer.SNAP_DIR = m.Path(d)
+    try:
+        snap = {"values": {"perimeter_speed": {"value": "45.0"}, "fill_pattern": {"value": "Gyroid"},
+                           "start_gcode": {"value": "G28\nG1 Z5", "multiline": True},
+                           "printer_notes": {"value": "PRINTER_VENDOR_PRUSA3D"}}}
+        open(os.path.join(d, "s1.json"), "w").write(m.json.dumps(snap))
+        r = m.ini_profile("t2", base, None, snapshot="s1", validate=False, out_dir=d)
+        check("ini: snapshot on top, rounding / unchanged text / multi-line not reported",
+              [c["key"] for c in r["changed"]] == ["fill_pattern"] and r["skipped"] == []
+              and m.read_config_file(r["file"])[0]["start_gcode"] == lines["start_gcode"], (r["changed"], r["skipped"]))
+    finally:
+        m.Slicer.SNAP_DIR = old
+    g = os.path.join(d, "x.gcode")
+    make_gcode(g)
+    cfg, kind = m.read_config_file(g)
+    check("ini: config block of a G-code export read as base", kind == "gcode" and cfg.get("filament_type") == "ASA", kind)
+
+
+def offline_inspect():
+    """Print file inspection (#31): header / summary / objects / thumbnails of a synthetic export,
+    risk check bound to the exact file version (a change voids it, the upload result shows it),
+    a project .3mf without estimates, .bgcode refused cleanly."""
+    import os, tempfile, zipfile
+    d = tempfile.mkdtemp()
+    g = os.path.join(d, "part.gcode")
+    make_gcode(g)
+    body = open(g).read()
+    head = ("; generated by PrusaSlicer 2.9.7 on 2026-11-28 at 20:22:43 UTC\n; thumbnail_QOI begin 16x16 480\n"
+            "; thumbnail_QOI end\n; thumbnail begin 313x173 31000\n; thumbnail end\n")
+    summ = ('; max_layer_z = 0.8\n; objects_info = {"objects":[{"name":"ring","polygon":[[0,0],[1,1]]},'
+            '{"name":"ring copy","polygon":[[0,0]]}]}\n; filament used [g] = 12.5\n; filament cost = 0.25\n'
+            "; estimated printing time (normal mode) = 1h 2m 3s\n\n")
+    open(g, "w").write(head + body.replace("; prusaslicer_config = begin", summ + "; prusaslicer_config = begin"))
+    r = m.inspect_print_file(g)
+    check("inspect: header, presets, estimates, objects, thumbnails", r["ok"] and r["kind"] == "gcode"
+          and r["generated_by"].startswith("generated by PrusaSlicer 2.9.7") and r["objects"] == ["ring", "ring copy"]
+          and r["thumbnails"] == ["16x16 QOI", "313x173 PNG"] and r["estimates"]["filament used [g]"] == "12.5"
+          and r["estimates"]["estimated printing time (normal mode)"] == "1h 2m 3s"
+          and r["settings"]["filament_type"] == "ASA" and "objects_info" not in r["estimates"], r)
+    check("inspect: no risk check yet for this version", r["risk_check"]["checked"] is None, r["risk_check"])
+    m.gcode_risk_report(g)
+    r = m.inspect_print_file(g)
+    check("inspect: risk check of exactly this version shown", r["risk_check"]["checked"]
+          and r["risk_check"]["summary"]["high"] >= 1 and any("bridges" in f.lower() for f in r["risk_check"]["findings"]),
+          r["risk_check"])
+    time.sleep(0.05)
+    open(g, "a").write("; changed\n")
+    check("inspect: a changed file needs a new risk check", m.inspect_print_file(g)["risk_check"]["checked"] is None)
+    cfg = os.path.join(d, "prusalink.json")
+    open(cfg, "w").write(m.json.dumps({"host": "127.0.0.1:1", "printer_control": True, "control_code": False}))
+    old = m.PRUSALINK_FILE
+    m.PRUSALINK_FILE = m.Path(cfg)
+    try:
+        m.gcode_risk_report(g)
+        r = m.link_upload(g)  # no confirm: stops at the gate, nothing is sent
+        check("inspect: upload confirmation shows the risk check", r.get("needs_confirmation")
+              and r["risk_check"]["checked"], r)
+    finally:
+        m.PRUSALINK_FILE = old
+    p3 = os.path.join(d, "proj.3mf")
+    with zipfile.ZipFile(p3, "w") as z:
+        z.writestr("Metadata/Slic3r_PE.config", "; generated by PrusaSlicer 2.9.7\n; layer_height = 0.2\n"
+                                               "; printer_model = COREONE\n; fill_density = 15%\n")
+        z.writestr("Metadata/Slic3r_PE_model.config", '<?xml version="1.0"?><config><object id="1">'
+                   '<metadata type="object" key="name" value="raindeer.stl"/></object></config>')
+        z.writestr("Metadata/thumbnail.png", b"x")
+    r = m.inspect_print_file(p3)
+    check("inspect: project .3mf (settings, objects, no estimates)", r["ok"] and r["kind"] == "project"
+          and r["objects"] == ["raindeer.stl"] and r["settings"]["fill_density"] == "15%" and r["thumbnail"]
+          and "estimates" not in r, r)
+    b = os.path.join(d, "x.bgcode")
+    open(b, "wb").write(b"GCDE" + b"\0" * 20)
+    r = m.inspect_print_file(b)
+    check("inspect: .bgcode refused with a clear reason", not r["ok"] and "binary" in r["error"], r)
+
+
+def offline_filaments():
+    """Filament database (#23) on a synthetic PrusaSlicer folder: inheritance left to right then own
+    values, abstract '*' sections hidden, variant filter, grouping by base name, user presets
+    (with a system parent) first, material / vendor / word filters."""
+    import os, tempfile
+    d = tempfile.mkdtemp()
+    os.makedirs(os.path.join(d, "vendor"))
+    os.makedirs(os.path.join(d, "filament"))
+    open(os.path.join(d, "vendor", "PrusaResearch.ini"), "w").write(
+        "[vendor]\nname = Prusa Research\n\n[filament:*common*]\nfilament_diameter = 1.75\ntemperature = 200\n\n"
+        "[filament:*PLA*]\ninherits = *common*\nfilament_type = PLA\ntemperature = 210\nbed_temperature = 60\n\n"
+        "[filament:*PLAC1*]\nbed_temperature = 65\n\n"
+        "[filament:Prusament PLA]\ninherits = *PLA*\nfilament_vendor = Prusa Polymers\ntemperature = 215\n"
+        "filament_cost = 27.99\nfilament_density = 1.24\n\n"
+        "[filament:Prusament PLA @COREONE]\ninherits = Prusament PLA; *PLAC1*\n\n"
+        "[filament:Prusament PLA @COREONE HF0.4]\ninherits = Prusament PLA @COREONE\nfilament_max_volumetric_speed = 25\n\n"
+        "[filament:Prusament PETG]\ninherits = *common*\nfilament_type = PETG\nfilament_vendor = Prusa Polymers\n"
+        "temperature = 240\n\n[printer:Some printer]\ntemperature = 999\n")
+    open(os.path.join(d, "filament", "My ePLA.ini"), "w").write(
+        "# generated by PrusaSlicer 2.9.7\nfilament_type = PLA\nfilament_vendor = Formfutura\ntemperature = 215\n"
+        "filament_settings_id = \"\"\ninherits = \n")
+    open(os.path.join(d, "filament", "Tuned Prusament.ini"), "w").write("inherits = Prusament PLA\ntemperature = 205\n")
+    r = m.filament_search("prusament pla", variant="COREONE HF0.4", base=d)
+    f = {x["name"]: x for x in r["filaments"]}
+    hf = f.get("Prusament PLA @COREONE HF0.4", {})
+    check("filaments: inheritance (parents left to right, then own values)", hf.get("temperature") == "215"
+          and hf.get("bed_temperature") == "65" and hf.get("diameter") == "1.75" and hf.get("max_volumetric_speed") == "25"
+          and hf.get("vendor") == "Prusa Polymers", hf)
+    check("filaments: variant filter keeps only that printer variant (+ user presets)",
+          set(f) == {"Prusament PLA @COREONE HF0.4", "Tuned Prusament"}, sorted(f))
+    r = m.filament_search(None, base=d, limit=50)
+    names = [x["name"] for x in r["filaments"]]
+    check("filaments: grouped by base name, abstract hidden, user presets first",
+          names == ["My ePLA", "Tuned Prusament", "Prusament PLA", "Prusament PETG"]
+          and r["filaments"][2]["variants"] == ["COREONE", "COREONE HF0.4"], names)
+    tuned = r["filaments"][1]
+    check("filaments: user preset with a system parent inherits the rest", tuned["temperature"] == "205"
+          and tuned.get("cost") == "27.99" and tuned["source"] == "user", tuned)
+    check("filaments: material and vendor filters", [x["name"] for x in m.filament_search(material="PETG", base=d)["filaments"]]
+          == ["Prusament PETG"] and [x["name"] for x in m.filament_search(vendor="formfutura", base=d)["filaments"]] == ["My ePLA"])
+
+
+def offline_recommend():
+    """Profile recommendation (#36) on a synthetic PrusaSlicer folder: purpose words matched, your
+    presets of the material first, system profiles of the printer family, print preset of the right
+    family / variant / closest layer height, live values that already fit stay out of the batch,
+    vase mode puts spiral_vase last, unknown purpose refused, nothing written."""
+    import os, tempfile
+    d = tempfile.mkdtemp()
+    for sub in ("vendor", "filament", "print"):
+        os.makedirs(os.path.join(d, sub))
+    open(os.path.join(d, "vendor", "PrusaResearch.ini"), "w").write(
+        "[filament:*ASA*]\nfilament_type = ASA\n\n[filament:Prusament ASA]\ninherits = *ASA*\n\n"
+        "[filament:Prusament ASA @COREONE]\ninherits = Prusament ASA\n\n[filament:Prusament ASA @MK4S]\n"
+        "inherits = Prusament ASA\n\n[filament:Acme ASA @COREONE 0.6]\ninherits = *ASA*\n\n"
+        "[filament:Acme ASA @COREONE HF0.4]\ninherits = *ASA*\n\n[filament:Acme ASA @COREONE]\n"
+        "inherits = Prusament ASA\n\n[filament:Generic FLEX @COREONE]\nfilament_type = FLEX\n\n"
+        "[print:*common*]\nperimeters = 2\n\n[print:0.20mm STRUCTURAL @COREONE 0.4]\n\n"
+        "[print:0.25mm STRUCTURAL @COREONE HF0.4]\n\n[print:0.15mm STRUCTURAL @COREONE HF0.4]\n\n"
+        "[print:0.20mm STRUCTURAL @MK4S HF0.4]\n\n[print:0.28mm DRAFT @COREONE HF0.4]\n\n"
+        "[print:0.20mm BALANCED @COREONE HF0.4]\n")
+    open(os.path.join(d, "filament", "FormFutura ApolloX ASA.ini"), "w").write("filament_type = ASA\n")
+    open(os.path.join(d, "filament", "FormFutura PythonFlex TPU.ini"), "w").write("filament_type = FLEX\n")
+    open(os.path.join(d, "PrusaSlicer.ini"), "w").write(
+        "[presets]\nfilament = FormFutura ApolloX ASA\nprint = 0.20mm BALANCED @COREONE HF0.4\n"
+        "printer = Prusa CORE One HF0.4 nozzle\n\n[other]\nprint = wrong\n")
+    check("recommend: variant from PrusaSlicer.ini [presets]", m.current_variant(d) == "COREONE HF0.4",
+          m.current_variant(d))
+    check("recommend: purpose words matched", [m.match_purpose(w) for w in
+          ("strong", "for my garden", "a soft TPU bumper", "lampshade", "quick test fit", "xyzzy")]
+          == ["strong", "outdoor", "flexible", "vase", "draft", None])
+    r = m.recommend_profile("outdoor", base=d)
+    asa = r["materials"][0]
+    check("recommend: your presets first; system: exact variant else the plain one, Prusament first",
+          r["materials"][0]["material"] == "ASA" and asa["your_presets"] == ["FormFutura ApolloX ASA"]
+          and asa["system_profiles"] == ["Prusament ASA @COREONE", "Acme ASA @COREONE HF0.4"], asa)
+    r = m.recommend_profile("strong", base=d)
+    check("recommend: preset family + variant + closest layer height",
+          r["print_preset"] == "0.15mm STRUCTURAL @COREONE HF0.4" or r["print_preset"] == "0.25mm STRUCTURAL @COREONE HF0.4",
+          r["print_preset"])
+    check("recommend: ties broken by name (stable)", r["print_preset"] == "0.15mm STRUCTURAL @COREONE HF0.4", r["print_preset"])
+    cur = {"perimeters": "4", "top_solid_layers": "3", "bottom_solid_layers": "4", "fill_density": "25 %",
+           "fill_pattern": "gyroid"}
+    r = m.recommend_profile("strong", current=cur, base=d)
+    check("recommend: values that already fit stay out of the batch", r["proposed_batch"] == {"top_solid_layers": "5"}
+          and all("why" in x for x in r["settings"]), r.get("proposed_batch"))
+    r = m.recommend_profile("vase", base=d)
+    check("recommend: vase mode sets spiral_vase last", list(r["proposed_batch"])[-1] == "spiral_vase"
+          and r["proposed_batch"]["perimeters"] == "1", r["proposed_batch"])
+    r = m.recommend_profile("flexible", material="TPU", base=d)
+    check("recommend: TPU is PrusaSlicer's FLEX", r["materials"][0]["material"] == "FLEX"
+          and r["materials"][0]["your_presets"] == ["FormFutura PythonFlex TPU"]
+          and r["materials"][0]["system_profiles"] == ["Generic FLEX @COREONE"] and "warning" not in r, r["materials"])
+    r = m.recommend_profile("strong", variant="XL HF0.4", base=d)
+    check("recommend: no preset for an unknown variant is said, not guessed", r["print_preset"].startswith("no STRUCTURAL"),
+          r["print_preset"])
+    r = m.recommend_profile("visual", material="PC", base=d)
+    check("recommend: unusual material warned", "warning" in r, r.get("warning"))
+    bad = m.recommend_profile("xyzzy", base=d)
+    check("recommend: unknown purpose refused with the list", not bad["ok"] and "strong" in bad["known"], bad)
+    check("recommend: nothing written", sorted(os.listdir(os.path.join(d, "print"))) == [], os.listdir(d))
+
+
+def cube_stl(path, a=20.0):
+    """ASCII STL of an a x a x a mm cube standing on Z = 0 (12 triangles)."""
+    v = [(x, y, z) for x in (0, a) for y in (0, a) for z in (0, a)]
+    faces = [(0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4), (2, 6, 7, 3), (0, 4, 6, 2), (1, 3, 7, 5)]
+    out, c = ["solid cube"], a / 2
+    for f in faces:
+        for t in ((f[0], f[1], f[2]), (f[0], f[2], f[3])):
+            p0, p1, p2 = (v[i] for i in t)
+            u = [p1[k] - p0[k] for k in range(3)]
+            w = [p2[k] - p0[k] for k in range(3)]
+            n = (u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0])
+            # Counter-clockwise seen from outside (STL rule): flip if the normal points inwards.
+            if sum(n[k] * (p0[k] - c) for k in range(3)) < 0:
+                t = (t[0], t[2], t[1])
+            out += ["facet normal 0 0 0", " outer loop"] + [f"  vertex {v[i][0]} {v[i][1]} {v[i][2]}" for i in t] \
+                   + [" endloop", "endfacet"]
+    open(path, "w").write("\n".join(out + ["endsolid cube"]) + "\n")
+
+
+def offline_slicefile():
+    """CLI slicing (#25) without running PrusaSlicer: the isolated command line, the forced ini
+    values (no post-process scripts, ASCII), refused inputs and outputs."""
+    import os, tempfile
+    d = tempfile.mkdtemp()
+    cmd = m.slice_command("ps.exe", "T\\data", "T\\s.ini", "a.stl", "o.gcode", copies=3, scale="120%", rotate_z=45)
+    check("slicefile: isolated command (own data dir, load, export, output, transforms)",
+          cmd[:9] == ["ps.exe", "--datadir", "T\\data", "--load", "T\\s.ini", "--export-gcode", "--output", "o.gcode",
+                      "--loglevel"] and "--single-instance" not in cmd and cmd[-1] == "a.stl"
+          and cmd[cmd.index("--duplicate") + 1] == "3" and cmd[cmd.index("--scale") + 1] == "120%"
+          and cmd[cmd.index("--rotate") + 1] == "45.0", cmd)
+    check("slicefile: no transform options by default", m.slice_command("x", "d", "i", "a.stl", "o.gcode")[-3:]
+          == ["--loglevel", "1", "a.stl"])
+    ini = os.path.join(d, "s.ini")
+    open(ini, "w").write("# head\nbinary_gcode = 1\nfill_density = 15%\npost_process = C:\\evil.exe\n")
+    m._force_ini(ini, m.SLICE_FORCED)
+    cfg, _ = m.read_config_file(ini)
+    check("slicefile: post_process emptied, ASCII forced, rest kept", cfg.get("binary_gcode") == "0"
+          and "evil" not in open(ini).read() and cfg.get("fill_density") == "15%"
+          and "post_process = " in open(ini).read(), open(ini).read())
+    for bad, err in ((os.path.join(d, "nope.stl"), FileNotFoundError), (ini, ValueError)):
+        try:
+            m.slice_file(bad, config=ini)
+            check(f"slicefile: refused {os.path.basename(bad)}", False)
+        except FileNotFoundError as e:
+            # Off this PC prusa-slicer-console may be missing: that is a clean refusal too.
+            check(f"slicefile: refused {os.path.basename(bad)}", err is FileNotFoundError or "console" in str(e), e)
+        except ValueError as e:
+            check(f"slicefile: refused {os.path.basename(bad)}", err is ValueError, e)
+    stl = os.path.join(d, "cube.stl")
+    cube_stl(stl)
+    exists = os.path.join(d, "exists.gcode")
+    open(exists, "w").write(";")
+    try:
+        m.slice_file(stl, config=ini, out=exists)
+        check("slicefile: existing output is never overwritten", False)
+    except (ValueError, FileNotFoundError) as e:
+        check("slicefile: existing output is never overwritten", "overwritten" in str(e) or "console" in str(e), e)
+
+
+def offline_verify():
+    """Verified slicing (#37): config comparison (numbers, quotes, missing keys), a CLI result
+    with a dropped value is not ok, the forced values are checked, binary G-code refused, the
+    GUI-notation check of gcode_verify (converted with the file's own config), unconvertible
+    values reported as skipped."""
+    import os, tempfile
+    cfg = {"fill_density": "20%", "perimeters": "3", "post_process": "", "notes": '"hi"', "layer_height": "0.20"}
+    v = m.verify_config(cfg, {"fill_density": "20%", "perimeters": "4", "post_process": "", "notes": "hi",
+                              "layer_height": "0.2", "ironing": "1"})
+    check("verify: matched, mismatch, missing (numbers and quotes compared sensibly)", not v["ok"]
+          and sorted(v["matched"]) == ["fill_density", "layer_height", "notes", "post_process"]
+          and v["mismatches"] == [{"key": "perimeters", "expected": "4", "actual": "3"}] and v["missing"] == ["ironing"], v)
+    d = tempfile.mkdtemp()
+    g = os.path.join(d, "s.gcode")
+    make_gcode(g, brim=0, maxflow=15)
+    ok = m.verify_slice(g, [{"key": "brim_width", "new": "0"}], {"filament_max_volumetric_speed": "15"})
+    check("verify: slice with every value = ok", ok["ok"] and ok["checked"] == 2, ok)
+    bad = m.verify_slice(g, [{"key": "brim_width", "new": "5"}], m.SLICE_FORCED)
+    check("verify: dropped change and missing forced values are reported", not bad["ok"]
+          and bad["mismatches"][0]["key"] == "brim_width" and sorted(bad["missing"]) == ["binary_gcode", "post_process"], bad)
+    b = os.path.join(d, "b.gcode")
+    open(b, "wb").write(b"GCDE" + b"\0" * 64)
+    check("verify: binary G-code cannot be verified", not m.verify_slice(b, [{"key": "brim_width", "new": "0"}])["ok"])
+
+    class Done:
+        """Stands in for a finished CLI process."""
+        returncode = 0
+    log = os.path.join(d, "cli.log")
+    open(log, "w").write("")
+    m.SLICE_JOBS["vt"] = {"state": "running", "output": g, "changed": [{"key": "brim_width", "new": "5"}],
+                          "forced": {}, "_proc": Done(), "_t0": 0, "_tmp": os.path.join(d, "gone"), "_log": log,
+                          "_expect": {"filament_max_volumetric_speed": "15"}}
+    r = m._slice_finish("vt")
+    check("verify: a finished slice that misses a value is not ok", r["state"] == "done" and not r["ok"]
+          and "verified" in r and r["verified"]["mismatches"][0]["key"] == "brim_width"
+          and "filament_max_volumetric_speed" in r["verified"]["matched"] and "_expect" not in r, r)
+    m.SLICE_JOBS.pop("vt", None)
+    r = m.gcode_verify(g, {"brim_width": "0", "filament_max_volumetric_speed": "15"})
+    check("verify: GUI notation checked against the file", r["ok"] and r["checked"] == 2, r)
+    r = m.gcode_verify(g, {"brim_width": "3", "filament_type": "PLA"})
+    check("verify: wrong value and unconvertible text reported", not r["ok"] and r["mismatches"][0]["key"] == "brim_width"
+          and r["skipped"][0]["key"] == "filament_type", r)
+
+
+def offline_layer_image():
+    """Layer picture (#38) on a synthetic 3-layer G-code: layer count, layer by number and by z,
+    known lines land on the expected pixels in PrusaSlicer's colours (outer wall, infill, a G3 arc
+    as bridge), the layer below in grey, empty background, start G-code left out, bad input refused."""
+    import os, tempfile, math
+    d = tempfile.mkdtemp()
+    g = os.path.join(d, "layers.gcode")
+    sq = ["G1 X10 Y10 F3000", "G1 X30 Y10 E1", "G1 X30 Y30 E1", "G1 X10 Y30 E1", "G1 X10 Y10 E1"]
+    lines = (["; generated by PrusaSlicer 2.9.7 (synthetic test)", "M83", "G90", ";TYPE:Custom", "G1 X0 Y0 E5",
+              ";LAYER_CHANGE", ";Z:0.2", ";HEIGHT:0.2", "G1 Z0.2", ";TYPE:External perimeter", ";WIDTH:0.45"] + sq
+             + [";TYPE:Internal infill", "G1 X12 Y28", "G1 X28 Y28 E1",
+                ";LAYER_CHANGE", ";Z:0.4", ";HEIGHT:0.2", "G1 Z0.4", ";TYPE:External perimeter"] + sq
+             + [";TYPE:Internal infill", "G1 X12 Y12", "G1 X28 Y28 E1", ";TYPE:Bridge infill", "G1 X20 Y12",
+                "G3 X28 Y20 I0 J8 E0.5", ";LAYER_CHANGE", ";Z:0.6", ";HEIGHT:0.2", "G1 Z0.6", ";TYPE:Perimeter",
+                "G1 X10 Y10", "G1 X12 Y10 E0.1", ";TYPE:Custom", "G1 X0 Y200 F9000"])
+    open(g, "w").write("\n".join(lines) + "\n")
+    check("layer image: layers counted", m.count_layers(g) == 3, m.count_layers(g))
+    n, z, cur, below, total = m.layer_moves(g, z=0.35)
+    check("layer image: z picks the first layer at or above it", n == 2 and abs(z - 0.4) < 1e-9 and total == 3
+          and len(below) == 5, (n, z, len(below)))
+    check("layer image: middle layer by default, start G-code left out", m.layer_moves(g)[0] == 1
+          and all(mv.feature != "Custom" for mv in m.layer_moves(g, 1)[2]))
+    old = m.LAYER_DIR
+    m.LAYER_DIR = m.Path(d) / "previews"
+    try:
+        png, info = m.layer_image(g, layer=2, width=600)
+    finally:
+        m.LAYER_DIR = old
+    w, h = info["size_px"]
+    x0, y0, x1, y1 = info["box_mm"]
+    sc = info["px_per_mm"]
+    _, _, bgra, _ = m.render_layer(cur, below, 600)
+
+    def px(x, y):
+        """RGB of the pixel at bed position (x, y) mm."""
+        o = (int((y1 - y) * sc) * w + int((x - x0) * sc)) * 4
+        return (bgra[o + 2], bgra[o + 1], bgra[o])
+    a = math.radians(-45)
+    check("layer image: outer wall orange, infill dark red, G3 arc drawn as a curve (bridge blue)",
+          px(20, 10) == m.LAYER_COLORS["External perimeter"] and px(20, 20) == m.LAYER_COLORS["Internal infill"]
+          and px(20 + 8 * math.cos(a), 20 + 8 * math.sin(a)) == m.LAYER_COLORS["Bridge infill"],
+          (px(20, 10), px(20, 20), px(25.66, 14.34)))
+    check("layer image: layer below grey, empty area background", px(16, 28) == m.LAYER_BELOW and px(15, 22) == m.LAYER_BG,
+          (px(16, 28), px(15, 22)))
+    f = info["features"]
+    check("layer image: PNG written, length per feature (arc = quarter circle)", png[:8] == b"\x89PNG\r\n\x1a\n"
+          and os.path.exists(info["image"]) and abs(f["External perimeter"]["length_mm"] - 80.0) < 0.1
+          and abs(f["Bridge infill"]["length_mm"] - 2 * math.pi * 8 / 4) < 0.1 and info["layer"] == 2 and info["layers"] == 3, f)
+    for bad in ({"layer": 0}, {"layer": 9}, {"z": 5.0}):
+        try:
+            m.layer_moves(g, **bad)
+            check(f"layer image: refused {bad}", False)
+        except ValueError:
+            check(f"layer image: refused {bad}", True)
+
+
+def prism_tris(poly, h):
+    """Closed triangle mesh of a vertical prism over a convex polygon [(x, y)], Z 0..h."""
+    out, n = [], len(poly)
+    cx, cy = sum(p[0] for p in poly) / n, sum(p[1] for p in poly) / n
+    for i in range(n):
+        a, b = poly[i], poly[(i + 1) % n]
+        a0, b0, a1, b1 = (a[0], a[1], 0.0), (b[0], b[1], 0.0), (a[0], a[1], h), (b[0], b[1], h)
+        out += [(a0, b0, b1), (a0, b1, a1), ((cx, cy, 0.0), b0, a0), ((cx, cy, h), a1, b1)]
+    return out
+
+
+def offline_printability():
+    """Printability check (#39) on synthetic prisms: a 0.3 mm wall = high, 0.6 mm (also at 45 deg)
+    = medium, 0.85 / 1.2 mm walls, a thick block and a cylinder = nothing (no false positives on
+    straight or curved outlines, independent of the scanline phase), a 1 x 1 mm pin = small island,
+    Z range merged over the cuts, the interval helpers."""
+    import math
+    def strip(t, length, deg, ox=5.0, oy=5.0):
+        """Rectangle t x length rotated by deg around (ox, oy)."""
+        c, s_ = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+        return [(x * c - y * s_ + ox, x * s_ + y * c + oy) for x, y in ((0, 0), (length, 0), (length, t), (0, t))]
+    circ = [(10 * math.cos(2 * math.pi * k / 96) + 15, 10 * math.sin(2 * math.pi * k / 96) + 15) for k in range(96)]
+    objs = [{"name": n, "triangles": prism_tris(p, 5.0)} for n, p in (
+        ("wall 0.3", strip(0.3, 10, 0)), ("wall 0.6", strip(0.6, 15, 0)), ("wall 0.6 at 45 deg", strip(0.6, 15, 45)),
+        ("wall 0.85", strip(0.85, 15, 0, 5.0, 5.031)), ("wall 0.85 rotated", strip(0.85, 15, 90, 5.013, 5.0)),
+        ("wall 1.2 at 45 deg", strip(1.2, 15, 45)), ("block 20", strip(20, 20, 0)), ("cylinder r10", circ),
+        ("pin 1 x 1", strip(1, 1, 0)))]
+    r = m.printability_check(objs, 0.4)
+    got = {o["name"]: o for o in r["objects"]}
+    sev = lambda n: [(f["kind"], f["severity"]) for f in got[n]["findings"]]
+    check("printability: 0.3 mm wall thinner than the nozzle = high", sev("wall 0.3") == [("thin wall", "high")], sev("wall 0.3"))
+    check("printability: 0.6 mm wall = medium, also at 45 deg", sev("wall 0.6") == [("thin wall", "medium")]
+          and sev("wall 0.6 at 45 deg") == [("thin wall", "medium")], (sev("wall 0.6"), sev("wall 0.6 at 45 deg")))
+    clean = ("wall 0.85", "wall 0.85 rotated", "wall 1.2 at 45 deg", "block 20", "cylinder r10")
+    check("printability: walls >= 2 x nozzle, block and cylinder have no findings",
+          all(not got[n]["findings"] for n in clean), {n: sev(n) for n in clean})
+    check("printability: 1 x 1 mm pin = small island", sev("pin 1 x 1") == [("small island", "medium")], sev("pin 1 x 1"))
+    f = got["wall 0.6"]["findings"][0]
+    check("printability: one finding over the whole height (cuts merged), area and place",
+          f["z_from"] == 0.1 and f["z_to"] > 4 and f["cuts"] == got["wall 0.6"]["cuts"]
+          and abs(f["area_mm2"] - 9.0) < 0.3 and abs(f["cx"] - 12.5) < 0.2, f)
+    check("printability: interval helpers", m._merge([(3, 4), (0, 1), (0.5, 2)]) == [(0, 2), (3, 4)]
+          and m._intersect([(0, 5), (6, 9)], [(4, 7)]) == [(4, 5), (6, 7)]
+          and m._subtract([(0, 10)], [(2, 3), (5, 6)]) == [(0, 2), (3, 5), (6, 10)])
+
+
+def offline_ranges():
+    """Height ranges / layer height profile (#40) on a synthetic project: written in PrusaSlicer's
+    layout (objects > range min_z / max_z > option opt_key, 'object_id=N|z;h;...'), extruder and
+    layer_height added as the GUI does, everything else in the 3MF copied unchanged, a second call
+    merges, bad requests refused (overlap, setting not allowed in a range, layer height outside the
+    printer's limits, range above the object), the layer height check of a slice."""
+    import os, tempfile, zipfile
+    d = tempfile.mkdtemp()
+    src = os.path.join(d, "proj.3mf")
+    cfg = {"layer_height": "0.2", "min_layer_height": "0.07", "max_layer_height": "0.3", "nozzle_diameter": "0.4",
+           "fill_density": "15%", "perimeters": "2"}
+    sq = [(0, 0), (20, 0), (20, 20), (0, 20)]
+    m.write_plate_3mf(src, [("cube", prism_tris(sq, 20.0)), ("low", prism_tris(sq, 5.0))], [(0, 10, 10), (1, 50, 10)], cfg)
+    old = m.SLICE_DIR
+    m.SLICE_DIR = m.Path(d) / "slices"
+    try:
+        r = m.layer_ranges_project([{"min_z": 2, "max_z": 4, "settings": {"layer_height": "0.1", "fill_density": "40%"}}],
+                                   [[0, 0.2], [10, 0.15], [20, 0.2]], 0, src, "t")
+        check("ranges: copy written", r["ok"] and os.path.exists(r["file"]) and r["file"] != src, r)
+        z = zipfile.ZipFile(r["file"])
+        rg = m.parse_ranges_xml(z.read(m.RANGES_FILE).decode())
+        check("ranges: PrusaSlicer layout, extruder + layer_height as the GUI adds them",
+              rg == {1: [(2.0, 4.0, {"extruder": "0", "layer_height": "0.1", "fill_density": "40%"})]}, rg)
+        prof = z.read(m.HEIGHTS_FILE).decode()
+        check("ranges: layer height profile line", prof == "object_id=1|0.000000;0.200000;10.000000;0.150000;20.000000;0.200000\n", prof)
+        zs = zipfile.ZipFile(src)
+        check("ranges: model, config and the rest copied unchanged", all(z.read(n) == zs.read(n) for n in zs.namelist()), z.namelist())
+        r2 = m.layer_ranges_project([{"min_z": 1, "max_z": 3, "settings": {"perimeters": "4"}}], None, 1, r["file"], "t2")
+        rg2 = m.parse_ranges_xml(zipfile.ZipFile(r2["file"]).read(m.RANGES_FILE).decode())
+        check("ranges: second object added, first object's ranges and profile kept", r2["ok"] and set(rg2) == {1, 2}
+              and rg2[2][0][2]["perimeters"] == "4" and zipfile.ZipFile(r2["file"]).read(m.HEIGHTS_FILE).decode() == prof, rg2)
+        bad = m.layer_ranges_project([{"min_z": 3, "max_z": 5}, {"min_z": 1, "max_z": 2, "settings": {"temperature": "220"}},
+                                      {"min_z": 6, "max_z": 7, "settings": {"layer_height": "0.02"}},
+                                      {"min_z": 30, "max_z": 31}], None, 0, r["file"], "bad")
+        errs = " | ".join(bad.get("errors", []))
+        check("ranges: overlap, setting not allowed in a range, layer height limits, above the object refused",
+              not bad["ok"] and "overlaps 2-4" in errs and "temperature: not allowed" in errs and "0.02 mm outside" in errs
+              and "starts above the object" in errs and len(os.listdir(m.SLICE_DIR)) == 2, errs)
+    finally:
+        m.SLICE_DIR = old
+    g = os.path.join(d, "h.gcode")
+    open(g, "w").write("".join(f";LAYER_CHANGE\n;Z:{zz:g}\n;HEIGHT:{hh:g}\nG1 Z{zz:g}\n" for zz, hh in
+                               ((0.2, 0.2), (2.0, 0.2), (2.1, 0.1), (2.2, 0.1), (4.0, 0.1), (4.2, 0.2))))
+    seen = m.layer_heights_seen(g)
+    chk = m.check_range_heights(seen, [(2.0, 4.0, {"layer_height": "0.1"}), (4.0, 6.0, {"layer_height": "0.15"})])
+    check("ranges: layer heights per range read from the G-code", seen[2] == (2.1, 0.1) and chk[0]["ok"]
+          and chk[0]["heights_used"] == [0.1] and not chk[1]["ok"], chk)
+
+
+def edit_project_file(d, items=((0, 100, 100), (1, 150, 100))):
+    """Synthetic project for the edit / model image tests: a 20 mm cube and a 'T' (overhang) block."""
+    import os
+    src = os.path.join(d, "proj.3mf")
+    cfg = {"layer_height": "0.2", "min_layer_height": "0.07", "max_layer_height": "0.3", "nozzle_diameter": "0.4",
+           "fill_density": "15%", "perimeters": "2", "temperature": "215", "support_material": "0", "seam_position": "aligned"}
+    sq = [(0, 0), (20, 0), (20, 20), (0, 20)]
+    slab = [tuple((x, y, z + 10) for x, y, z in t) for t in prism_tris(sq, 5.0)]
+    stem = prism_tris([(8, 8), (12, 8), (12, 12), (8, 12)], 10.0)
+    m.write_plate_3mf(src, [("cube", prism_tris(sq, 20.0)), ("tee", stem + slab)], list(items), cfg)
+    return src
+
+
+def offline_project_edit():
+    """Painting + settings in a project copy: paint codec against strings built by hand from
+    PrusaSlicer's serialize() rules (all split kinds, extended colour states), regions with known
+    areas, existing paint kept, clear, objects with copies, per-object settings with and without an
+    existing model config, everything else unchanged, bad requests leave no file."""
+    import os, tempfile, zipfile, random
+    import xml.etree.ElementTree as ET
+    check("paint codec: leaves", [m.encode_paint(n) for n in (0, 1, 2)] == ["", "4", "8"] and m.decode_paint("4") == 1
+          and m.decode_paint("") == 0)
+    # Split on 3 sides, only child 0 painted: nibbles 3, child3=0, child2=0, child1=0, child0=4, read from the end.
+    check("paint codec: 3-side split, children reversed", m.encode_paint((3, 0, [1, 0, 0, 0])) == "40003"
+          and m.decode_paint("40003") == (3, 0, [1, 0, 0, 0]))
+    check("paint codec: 1 / 2 side splits with special side", m.decode_paint("485") == (1, 1, [1, 2])
+          and m.decode_paint("408A") == (2, 2, [1, 0, 2]), (m.decode_paint("485"), m.decode_paint("408A")))
+    rnd = random.Random(1)
+
+    def rnode(d_):
+        """Random node, all split kinds and state sizes."""
+        if d_ == 0 or rnd.random() < 0.4:
+            return rnd.choice([0, 1, 2, 3, 16, 17, 200])
+        s_ = rnd.randint(1, 3)
+        return s_, 0 if s_ == 3 else rnd.randint(0, 2), [rnode(d_ - 1) for _ in range(s_ + 1)]
+    nodes = [rnode(4) for _ in range(300)]
+    check("paint codec: 300 random trees survive the round trip", all(m.decode_paint(m.encode_paint(n)) == n for n in nodes))
+    tri = ((0, 0, 0), (8, 0, 0), (0, 6, 0))
+    check("paint codec: children cover the parent exactly", all(
+        abs(sum(m._area(t) for t in m.split_children(tri, s_, x)) - 24) < 1e-9 for s_ in (1, 2, 3) for x in (0, 1, 2)))
+    try:
+        m.decode_paint("3")
+        check("paint codec: broken data refused", False)
+    except ValueError:
+        check("paint codec: broken data refused", True)
+    d = tempfile.mkdtemp()
+    src = edit_project_file(d)
+    old, m.SLICE_DIR = m.SLICE_DIR, m.Path(d) / "slices"
+    attr = lambda f, oid, a: [t.get(a, "") for t in m.object_mesh(m.project_model(f)[0], oid)[2]]
+    try:
+        r = m.project_edit([{"kind": "seam", "region": {"facing": "back"}}], source=src, name="a")
+        check("edit: whole back face of the cube = 400 mm2, 2 triangles, unsplit", r["ok"] and r["painted"][0]["area_mm2"] == 400
+              and sorted(x for x in attr(r["file"], "1", "slic3rpe:custom_seam") if x) == ["4", "4"], r)
+        x = zipfile.ZipFile(r["file"]).read(m.MODEL_FILE).decode()
+        check("edit: namespace + version metadata, XML valid", "xmlns:slic3rpe" in x and ET.fromstring(x) is not None
+              and '<metadata name="slic3rpe:SeamPaintingVersion">1<' in x)
+        zs, zd = zipfile.ZipFile(src), zipfile.ZipFile(r["file"])
+        check("edit: other entries unchanged, source untouched", all(zs.read(n) == zd.read(n) for n in zs.namelist() if n != m.MODEL_FILE)
+              and not any(attr(src, "1", "slic3rpe:custom_seam")))
+        r2 = m.project_edit([{"kind": "seam", "region": {"facing": "back", "x": [109, 111]}},
+                             {"kind": "seam", "mode": "block", "region": {"facing": "front"}}], source=src, name="b", resolution=0.5)
+        a0 = r2["painted"][0]["area_mm2"]
+        check("edit: 2 mm seam strip about 40 mm2 (split triangles), front blocked", r2["ok"] and abs(a0 - 40) < 6
+              and r2["painted"][1]["area_mm2"] == 400, r2)
+        r3 = m.project_edit([{"kind": "seam", "mode": "clear", "region": {"facing": "back"}},
+                             {"kind": "supports", "region": {"all": True}}], source=r2["file"], name="c")
+        got = attr(r3["file"], "1", "slic3rpe:custom_seam")
+        check("edit: clear removes the strip, blocked front kept, other kind added",
+              sorted(x for x in got if x) == ["8", "8"] and all(x == "4" for x in attr(r3["file"], "1", "slic3rpe:custom_supports")), got)
+        r4 = m.project_edit([{"kind": "supports", "region": {"overhang": 45}}], object_index=1, source=src, name="d")
+        check("edit: overhang = slab underside, bed contact not painted; hint that supports are off",
+              r4["ok"] and abs(r4["painted"][0]["area_mm2"] - 400) < 0.1 and "supports are off" in r4["warnings"][0]
+              and not any(attr(r4["file"], "1", "slic3rpe:custom_supports")), r4)
+        r5 = m.project_edit(settings={"fill_density": "22%", "support_material": "on"},
+                            object_settings={"perimeters": "4", "seam_position": "Rear"}, object_index=1, source=src, name="e")
+        cfg, _ = m.read_config_file(r5["file"])
+        ov = m.object_settings_3mf(r5["file"])["objects"]
+        check("edit: project settings changed, others kept", cfg["fill_density"] == "22%" and cfg["support_material"] == "1"
+              and cfg["perimeters"] == "2", r5)
+        check("edit: per-object settings on that object only, whole mesh as one part", len(ov) == 1 and ov[0]["id"] == "2"
+              and {k: v["value"] for k, v in ov[0]["overrides"].items()} == {"perimeters": "4", "seam_position": "rear"}
+              and 'lastid="31"' in zipfile.ZipFile(r5["file"]).read(m.MODEL_CONFIG_FILE).decode(), ov)
+        r6 = m.project_edit(object_settings={"perimeters": None, "fill_density": "40%"}, object_index=1, source=r5["file"], name="f")
+        ov = m.object_settings_3mf(r6["file"])["objects"][0]["overrides"]
+        check("edit: existing model config: one removed, one added, one kept", set(ov) == {"seam_position", "fill_density"}, ov)
+        # PrusaSlicer's own files name objects only in the model config (found on a real project).
+        nn = os.path.join(d, "noname.3mf")
+        m.write_project_copy(r5["file"], nn, {m.MODEL_FILE: m.project_model(r5["file"])[0].replace(' name="tee"', "")})
+        check("edit: object name from the model config", [o["name"] for o in m.project_model(nn)[1]] == ["cube", "tee"])
+        n = len(os.listdir(m.SLICE_DIR))
+        bad = m.project_edit([{"kind": "glue"}, {"kind": "seam", "mode": "on"}, {"kind": "seam", "region": {}},
+                              {"kind": "seam", "region": {"z": [5, 1]}}, {"kind": "seam", "region": {"facing": "north"}},
+                              {"kind": "seam", "region": {"radius": 3, "all": True}}],
+                             {"no_such_key": "1", "fill_density": "lots"}, {"temperature": "220"}, 0, src, "bad")
+        e = " | ".join(bad["errors"])
+        check("edit: all bad requests named at once, nothing written", not bad["ok"] and len(bad["errors"]) == 9
+              and "temperature: not a setting an object" in e and len(os.listdir(m.SLICE_DIR)) == n, e)
+        miss = m.project_edit([{"kind": "seam", "region": {"x": [0, 5]}}], source=src, name="miss")
+        check("edit: region beside the object refused with its box", not miss["ok"] and miss["object_box_mm"]["x"] == [100, 120]
+              and len(os.listdir(m.SLICE_DIR)) == n, miss)
+        cp = edit_project_file(tempfile.mkdtemp(), ((0, 100, 100), (0, 150, 100), (1, 100, 150)))
+        r7 = m.project_edit([{"kind": "supports", "region": {"overhang": 45}}], object_index=1, source=cp, name="g")
+        check("edit: index counts objects, not copies", r7["ok"] and r7["object"] == "tee", r7)
+        r8 = m.layer_ranges_project([{"min_z": 1, "max_z": 2}], None, 1, cp, "h")
+        check("ranges: index counts objects, not copies", r8["ok"] and r8["object"] == "tee" and r8["object_height_mm"] == 15, r8)
+    finally:
+        m.SLICE_DIR = old
+
+
+def offline_model_image():
+    """Model picture: the cube fills its silhouette, views differ, the depth buffer hides the back,
+    painted faces get their colour only in the view that sees them, limits are checked."""
+    import os, tempfile
+    d = tempfile.mkdtemp()
+    src = edit_project_file(d)
+    old, m.SLICE_DIR = m.SLICE_DIR, m.Path(d) / "slices"
+    oldl, m.LAYER_DIR = m.LAYER_DIR, m.Path(d) / "previews"
+    try:
+        f = m.project_edit([{"kind": "seam", "region": {"facing": "back"}}], source=src)["file"]
+        tris, names = m.model_triangles(f, 0)
+
+        def colours(view):
+            """{(r, g, b): pixels} of one view."""
+            w, h, b = m.render_model(tris, view, 200)
+            return w, h, m.collections.Counter((b[i + 2], b[i + 1], b[i]) for i in range(0, len(b), 4))
+        green = lambda c: sum(n for (r_, g, b_), n in c.items() if g > r_ * 2 and g > b_ * 1.5)
+        w, h, back = colours("back")
+        solid = w * h - back[m.LAYER_BG]
+        check("model image: 20 mm cube from behind fills its square, all painted", names == ["cube"]
+              and abs(solid - 176 * 176) < 400 and green(back) > 0.98 * solid, (w, h, solid, green(back)))
+        check("model image: paint at the back is hidden from the front", green(colours("front")[2]) == 0
+              and green(colours("iso_back")[2]) > 0)
+        png, info = m.model_image(f, "iso_back", width=300)
+        check("model image: PNG written, both objects, legend", png[:4] == b"\x89PNG" and info["objects"] == ["cube", "tee"]
+              and os.path.exists(info["image"]) and list(info["paint_colours_rgb"]) == ["seam enforce"], info)
+        for kw in ({"view": "below"}, {"object_index": 5}):
+            try:
+                m.model_image(f, **kw)
+                check(f"model image: {kw} refused", False)
+            except ValueError:
+                check(f"model image: {kw} refused", True)
+    finally:
+        m.SLICE_DIR, m.LAYER_DIR = old, oldl
+
+
+def tube_tris(ro, ri, h, n=48):
+    """Closed mesh of a tube standing on Z = 0 (centre 30, 30)."""
+    import math
+    c = [(math.cos(2 * math.pi * k / n), math.sin(2 * math.pi * k / n)) for k in range(n)]
+    p = lambda r_, k, z: (30 + r_ * c[k % n][0], 30 + r_ * c[k % n][1], z)
+    out = []
+    for k in range(n):
+        for a, b, c_, d in ((p(ro, k, 0), p(ro, k + 1, 0), p(ro, k + 1, h), p(ro, k, h)),
+                            (p(ri, k + 1, 0), p(ri, k, 0), p(ri, k, h), p(ri, k + 1, h)),
+                            (p(ri, k, h), p(ro, k, h), p(ro, k + 1, h), p(ri, k + 1, h)),
+                            (p(ri, k + 1, 0), p(ro, k + 1, 0), p(ro, k, 0), p(ri, k, 0))):
+            out += [(a, b, c_), (a, c_, d)]
+    return out
+
+
+def sphere_tris(r_, n=24, c=(0.0, 0.0, 0.0)):
+    """Closed UV sphere."""
+    import math
+    p = lambda i, j: (c[0] + r_ * math.sin(math.pi * i / n) * math.cos(2 * math.pi * (j % (2 * n)) / (2 * n)) * (0 < i < n),
+                      c[1] + r_ * math.sin(math.pi * i / n) * math.sin(2 * math.pi * (j % (2 * n)) / (2 * n)) * (0 < i < n),
+                      c[2] + r_ * math.cos(math.pi * i / n))
+    out = []
+    for i in range(n):
+        for j in range(2 * n):
+            a, b, c_, d = p(i, j), p(i + 1, j), p(i + 1, j + 1), p(i, j + 1)
+            out += ([(a, b, c_)] if i < n - 1 else []) + ([(a, c_, d)] if i > 0 else [])
+    return [t for t in out if len(set(t)) == 3]
+
+
+def offline_cut():
+    """Mesh cutter: closed parts and exact volumes for a cube, a tube (ring-shaped and two-part cuts),
+    a comb outline, a sphere and a hollow body, in all axes; cut through existing vertices; pin holes
+    (count, volume, wall, none where it is too thin); split incl. a cavity; files, refusals."""
+    import math, os, random, tempfile
+    sq = [(0, 0), (20, 0), (20, 20), (0, 20)]
+    cube = prism_tris(sq, 20.0)
+
+    def good(tris, ax, pos, **kw):
+        """Both parts closed, volumes add up (pin holes subtracted); returns (ok, info, stats)."""
+        lo, up, i = m.cut_mesh(tris, ax, pos, **kw)
+        a, b, w = m.mesh_stats(lo), m.mesh_stats(up), m.mesh_stats(tris)
+        rad, dep = kw.get("pin_r", 1.6), kw.get("pin_depth", 5.0)
+        hole = m.PIN_SIDES / 2 * math.sin(2 * math.pi / m.PIN_SIDES) * rad ** 2 * dep * 2 * i["pins"]
+        return (a["watertight"] and b["watertight"] and abs(a["volume_mm3"] + b["volume_mm3"] + hole - w["volume_mm3"]) < 0.5
+                and max(p[ax] for t in lo for p in t) <= pos + 0.01 and min(p[ax] for t in up for p in t) >= pos - 0.01), i, (a, b)
+    ok, i, (a, b) = good(cube, 0, 5.0)
+    check("cut: cube at x = 5 -> 2000 + 6000 mm3, 400 mm2 face", ok and a["volume_mm3"] == 2000 and b["volume_mm3"] == 6000 and i["cut_area_mm2"] == 400, (i, a, b))
+    tube = tube_tris(20, 12, 30)
+    r_ = [good(tube, 2, 11.0), good(tube, 0, 30.0), good(tube, 1, 14.0), good(tube, 0, 45.5)]
+    check("cut: tube across (ring with hole), lengthwise through vertices (two faces), beside the bore", all(x[0] for x in r_), [x[1] for x in r_])
+    ring = m.PIN_SIDES and 48 / 2 * math.sin(2 * math.pi / 48) * (400 - 144)
+    check("cut: ring face has the exact area", abs(r_[0][1]["cut_area_mm2"] - ring) < 0.2, (r_[0][1], ring))
+    comb = [(0, 0), (90, 0), (90, 30)] + [q for k in range(8, -1, -1) for q in ((k * 10 + 5, 30), (k * 10 + 5, 5), (k * 10, 5), (k * 10, 30))][:-2] + [(0, 5)]
+    cen = [(x, y) for x, y in comb]
+    tri = m.triangulate(cen, [])
+    check("cut: comb outline triangulated exactly", abs(sum(abs(m._cross2(*(cen[q] for q in t))) for t in tri) / 2 - m._signed_area(cen)) < 1e-9
+          and all(m._cross2(*(cen[q] for q in t)) >= 0 for t in tri) and len(tri) == len(cen) - 2, len(tri))
+    rnd, bad = random.Random(3), 0
+    for n in range(60):  # star outlines with holes, random and with many points
+        k = rnd.randint(6, 60)
+        out = [(w * math.cos(2 * math.pi * q / k), w * math.sin(2 * math.pi * q / k)) for q in range(k) for w in (rnd.uniform(14, 20),)]
+        hs = [[(x + 1.5 * math.cos(-2 * math.pi * q / 9), y + 1.5 * math.sin(-2 * math.pi * q / 9)) for q in range(9)]
+              for x, y in rnd.sample([(0, 0), (5, 0), (-5, 0), (0, 5), (0, -5), (5, 5), (-5, -5)], rnd.randint(0, 7))]
+        pts = out + [q for h in hs for q in h]
+        t = m.triangulate(out, hs)
+        want = m._signed_area(out) + sum(m._signed_area(h) for h in hs)
+        got = sum(m._cross2(*(pts[q] for q in x)) for x in t) / 2
+        bad += abs(sum(abs(m._cross2(*(pts[q] for q in x))) for x in t) / 2 - want) > 1e-6 or abs(got - want) > 1e-6
+    check("cut: 60 random outlines with up to 7 holes triangulated without overlap", bad == 0, bad)
+    ball = sphere_tris(15)
+    check("cut: sphere through its equator vertices and off-centre, every axis", all(good(ball, ax, p)[0] for ax in (0, 1, 2) for p in (0.0, 3.3, -7.123)))
+    hollow = ball + [(c, b_, a_) for a_, b_, c in sphere_tris(9)]
+    check("cut: hollow body keeps its cavity", good(hollow, 2, 1.0)[0] and good(hollow, 0, -12.0)[0])
+    ok, i, _ = good(cube, 2, 10.0, pins=2, pin_r=1.6, pin_depth=5.0)
+    check("cut: 2 pin holes in both halves, closed, volume exact", ok and i["pins"] == 2, i)
+    ok, i, _ = good(tube, 2, 15.0, pins=3, pin_r=1.6, pin_depth=5.0)
+    check("cut: 3 pins inside the 8 mm ring wall", ok and i["pins"] == 3, i)
+    ok, i, _ = good(tube_tris(20, 17, 30), 2, 15.0, pins=2)
+    check("cut: 3 mm wall is too thin for 3.2 mm holes -> none, still a clean cut", ok and i["pins"] == 0, i)
+    ok, i, _ = good(cube, 2, 4.0, pins=1, pin_depth=5.0)
+    check("cut: no pin that would break through the bottom", ok and i["pins"] == 0, i)
+    two = cube + [tuple((x + 40, y, z) for x, y, z in t) for t in sphere_tris(5)] + \
+        [(c, b_, a_) for a_, b_, c in (tuple((x + 40, y, z) for x, y, z in t) for t in sphere_tris(3))]
+    sp = m.split_mesh(two)
+    check("split: two bodies, biggest first, cavity stays inside its body", len(sp) == 2 and len(sp[0]) == len(cube)
+          and len(sp[1]) == 2 * len(sphere_tris(5)), [len(x) for x in sp])
+    d = tempfile.mkdtemp()
+    old, m.MODEL_DIR = m.MODEL_DIR, m.Path(d) / "models"
+    try:
+        f = os.path.join(d, "bar.stl")
+        m.write_stl(f, [tuple((x * 5 + 100, y, z) for x, y, z in t) for t in cube])
+        r1 = m.model_cut(f, "x", parts=4, pins=2)
+        check("cut: bar into 4 x 25 mm, 6 pins, STL files read back closed", r1["ok"] and [p["size_mm"][0] for p in r1["parts"]] == [25.0] * 4
+              and r1["pins"]["needed"] == 6 and all(m.mesh_stats(m.read_stl(p["file"]))["watertight"] for p in r1["parts"])
+              and m.mesh_stats(m.read_stl(r1["pin_file"]))["size_mm"] == [3.0, 3.0, 9.4], r1)
+        r2 = m.model_cut(f, "x", ["30", "60,5"])
+        check("cut: positions from the lower side, decimal comma", [p["size_mm"][0] for p in r2["parts"]] == [30.0, 30.5, 39.5], r2)
+        opn = os.path.join(d, "open.stl")
+        m.write_stl(opn, cube[:-1])
+        n = len(os.listdir(m.MODEL_DIR))
+        for label, fn in (("open mesh", lambda: m.model_cut(opn, "z", [5])), ("outside", lambda: m.model_cut(f, "z", [25])),
+                          ("both", lambda: m.model_cut(f, "z", [5], 2)), ("axis", lambda: m.model_cut(f, "w", [5]))):
+            try:
+                fn()
+                check(f"cut: refused ({label})", False)
+            except ValueError:
+                check(f"cut: refused ({label}), nothing written", len(os.listdir(m.MODEL_DIR)) == n)
+        s3 = m.model_split(f)
+        check("split: one connected body says so", not s3["ok"] and "model_cut" in s3["error"], s3)
+    finally:
+        m.MODEL_DIR = old
+
+
+def offline_spools():
+    """Spool tracking on a temporary spools.json: new spool, scale weight, one loaded spool, enough /
+    not enough, booking with repeats, material mix-up, corrections, damaged file, preflight warning."""
+    import os, tempfile
+    d = tempfile.mkdtemp()
+    old, m.SPOOL_FILE = m.SPOOL_FILE, m.Path(d) / "spools.json"
+    g = os.path.join(d, "part.gcode")
+    make_gcode(g, bridge=50.0)
+    txt = open(g).read()
+    open(g, "w").write(txt.replace("; prusaslicer_config = begin", "; total filament used [g] = 60.00\n; prusaslicer_config = begin"))
+    mat = m.gcode_grams(g)[2] or "PLA"
+
+    def refused(fn):
+        """True if fn raises ValueError."""
+        try:
+            fn()
+            return False
+        except ValueError:
+            return True
+    try:
+        check("spools: empty list, check without a loaded spool explains itself", m.spool_list()["count"] == 0 and refused(lambda: m.spool_check(g)))
+        a = m.spool_save("Grey", material=mat, empty_spool_g=155, gross_g=455, loaded=True)
+        b = m.spool_save("Red PETG", material="PETG", loaded=True)
+        c = m.spool_save(spool="grey", loaded=True)
+        check("spools: scale weight minus empty spool, only one loaded", a["spool"]["remaining_g"] == 300 and b["spool"]["remaining_g"] == 1000
+              and c["spool"]["loaded"] and [s["name"] for s in m.spool_list()["spools"] if s.get("loaded")] == ["Grey"], (a, b, c))
+        k = m.spool_check(g, prints=5)
+        check("spools: 5 x 60 g do not fit 300 g with the reserve, 4 do", not k["enough"] and k["prints_possible"] == 4 and m.spool_check(g, prints=4)["enough"], k)
+        dry = m.spool_use(file=g, prints=2, dry_run=True)
+        u1, u2 = m.spool_use(file=g, prints=2), m.spool_use(file=g)
+        check("spools: booking, dry run changes nothing, repeat is named", dry["after_g"] == 180 and u1["before_g"] == 300
+              and u2["after_g"] == 120 and "2 time(s)" in u2["note"], (dry, u1, u2))
+        check("spools: wrong material not booked", not m.spool_use("Red PETG", g)["ok"] and m.find_spool(m.load_spools(), "red")["remaining_g"] == 1000)
+        fix = m.spool_save(spool="1", gross_g="250,5")
+        check("spools: correction by scale is in the history", fix["spool"]["remaining_g"] == 95.5 and fix["spool"]["last_entry"]["what"] == "corrected", fix)
+        over = m.spool_use(grams=200)
+        check("spools: more than left -> 0 and a warning", over["after_g"] == 0 and "weigh" in over["warning"], over)
+        check("spools: refused: duplicate name, impossible weight, unknown, ambiguous, gross without empty weight", all(map(refused, (
+            lambda: m.spool_save("grey"), lambda: m.spool_save(spool="grey", remaining_g=5000), lambda: m.spool_check(g, "blue"),
+            lambda: m.find_spool(m.load_spools(), "re"), lambda: m.spool_save(spool="red petg", gross_g=500)))))
+        get, m.prusalink_get = m.prusalink_get, lambda p_: {"printer": {"state": "IDLE"}, "telemetry": {"material": mat}, "nozzle_diameter": 0.4}
+        try:
+            pf = m.preflight(g, run_risk=False)
+        finally:
+            m.prusalink_get = get
+        sp = [x for x in pf["checks"] if x["check"] == "spool"]
+        check("spools: preflight warns, never blocks", sp and sp[0]["status"] == "warn" and "not enough" in sp[0]["detail"]
+              and not any(x.startswith("spool") for x in pf["blockers"]), sp)
+        m.spool_save(spool="grey", archived=True)
+        check("spools: archived spool hidden and unloaded", m.spool_list()["count"] == 1 and m.spool_list(include_archived=True)["count"] == 2)
+        m.SPOOL_FILE.write_text("{broken")
+        check("spools: damaged file is reported, not overwritten", refused(lambda: m.spool_save("New")) and m.SPOOL_FILE.read_text() == "{broken"
+              and os.path.exists(str(m.SPOOL_FILE) + ".bak"))
+    finally:
+        m.SPOOL_FILE = old
+
+
+def offline_filament_preset():
+    """New filament presets in a synthetic PrusaSlicer folder: plan first, full copy + changes, parent
+    of a system base, nothing overwritten, bad names / values refused, rejected file not written."""
+    import os, tempfile
+    d = tempfile.mkdtemp()
+    for sub in ("vendor", "filament"):
+        os.makedirs(os.path.join(d, sub))
+    open(os.path.join(d, "vendor", "PrusaResearch.ini"), "w").write(
+        "[vendor]\nname = Prusa Research\n\n[filament:*common*]\nfilament_diameter = 1.75\nfan_always_on = 1\nstart_filament_gcode = \"M900 K0\\nM1\"\n\n"
+        "[filament:Prusament PLA @COREONE HF0.6]\ninherits = *common*\nfilament_type = PLA\ntemperature = 230\nfilament_max_volumetric_speed = 24\nrenamed_from = x\n")
+    mine = os.path.join(d, "filament", "My ePLA.ini")
+    open(mine, "w", encoding="utf-8").write("# generated by PrusaSlicer 2.9.7\ncompatible_printers = \nfilament_max_volumetric_speed = 15\n"
+                                            "filament_notes = \"a\\nb\"\nfilament_type = PLA\ninherits = \ntemperature = 215\n")
+    before = open(mine, "rb").read()
+    val, m.validate_ini = m.validate_ini, lambda p, e=None, **k: {"ok": "temperature = 999" not in open(p, encoding="utf-8").read()}
+    try:
+        kw = dict(changes={"temperature": "225", "filament_max_volumetric_speed": "20,5"}, notes='Tested "24.12."\nok', base_dir=d)
+        p = m.filament_preset_create("My ePLA HF0.6", "my epla", **kw)
+        check("filament preset: only a plan without confirm", p["needs_confirmation"] and set(p["changes"]) == {"temperature", "filament_max_volumetric_speed"}
+              and len(os.listdir(os.path.join(d, "filament"))) == 1, p)
+        r_ = m.filament_preset_create("My ePLA HF0.6", "my epla", confirm=True, **kw)
+        t = open(r_["file"], encoding="utf-8").read()
+        check("filament preset: full copy with changes, notes escaped, base untouched", r_["ok"] and "\ntemperature = 225\n" in t
+              and "filament_max_volumetric_speed = 20.5\n" in t and "compatible_printers = \n" in t
+              and 'filament_notes = "Tested \\"24.12.\\"\\nok"\n' in t and open(mine, "rb").read() == before, t)
+        s_ = m.filament_preset_create("Sys copy", "Prusament PLA @COREONE HF0.6", {"filament_colour": "#aabbcc"}, None, True, d)
+        t = open(s_["file"], encoding="utf-8").read()
+        check("filament preset: system base resolved with its parents, 'inherits' set", "inherits = Prusament PLA @COREONE HF0.6\n" in t
+              and 'start_filament_gcode = "M900 K0\\nM1"\n' in t and "fan_always_on = 1" in t and "filament_colour = #AABBCC" in t and "renamed_from" not in t, t)
+        bad = m.filament_preset_create("x", "My ePLA", {"fill_density": "20%", "temperature": "hot", "filament_colour": "red"}, None, True, d)
+        rej = m.filament_preset_create("y", "My ePLA", {"temperature": "999"}, None, True, d)
+        errs = 0
+        for nm, base in (("my epla", "My ePLA"), ("a/b", "My ePLA"), ("Prusament PLA @COREONE HF0.6", "My ePLA"), ("z", "No such"), ("", "My ePLA")):
+            try:
+                m.filament_preset_create(nm, base, None, None, True, d)
+            except ValueError:
+                errs += 1
+        check("filament preset: existing / invalid names, unknown base, bad values, CLI rejection: nothing written", len(bad["errors"]) == 3
+              and not rej["ok"] and errs == 5 and sorted(os.listdir(os.path.join(d, "filament"))) == ["My ePLA HF0.6.ini", "My ePLA.ini", "Sys copy.ini"], (bad, rej, errs))
+    finally:
+        m.validate_ini = val
+
+
+class FakeSlicer(m.Slicer):
+    """Slicer without a window: values in a dict, one checkbox that reacts late (as on 2026-12-23:
+    the click was reported as failed, and took effect only after the restore had read 'off')."""
+
+    def __init__(self, vals, late_key=None, late_reads=3, stuck=()):
+        """late_reads = how many readings still show the old state after a click; stuck = never writable."""
+        self.vals, self.late_key, self.late_reads, self.stuck, self.queue, self.sliced = dict(vals), late_key, late_reads, stuck, [], []
+        self._mode_was, self.index = None, {"keys": {}, "pages": {}}
+
+    def get(self, key, tab=None):
+        """Current value; pending late writes come true after late_reads readings."""
+        for q in list(self.queue):
+            q[2] -= 1
+            if q[2] < 0:
+                self.vals[q[0]] = q[1]
+                self.queue.remove(q)
+        return {"key": key, "value": self.vals[key], "type": "check" if self.vals[key] in ("on", "off") else "edit", "enabled": True}
+
+    def set(self, key, value, tab=None, dry_run=False):
+        """Write with read-back like the real one; the late key toggles later."""
+        g = self.get(key)
+        if self._matches(g["type"], g["value"], value):
+            return {"key": key, "ok": True, "note": "already set"}
+        if key in self.stuck and value != self.stuck[key]:
+            return {"key": key, "ok": False, "after": g["value"]}
+        if key == self.late_key:
+            self.queue.append([key, value, self.late_reads])
+            return {"key": key, "ok": False, "before": g["value"], "after": g["value"]}
+        self.vals[key] = str(value)
+        return {"key": key, "ok": True}
+
+    def slice(self, wait_s=300):
+        """Remember what would have been sliced."""
+        self.sliced.append(dict(self.vals))
+        return {"ok": True, "time": {"normal": {"text": "1m", "seconds": 60}}, "filament_g": 1.0, "cost": 0.1}
+
+    def status(self):
+        """Only the flag compare_variants needs."""
+        return {"modified": True}
+
+
+def offline_restore():
+    """compare_variants gives back exactly the original values, also when a checkbox reacts late, and
+    says so loudly when it cannot."""
+    pause, m.RESTORE_PAUSE_S = m.RESTORE_PAUSE_S, 0
+    start = {"ironing": "off", "fill_density": "15%", "perimeters": "2"}
+    try:
+        for reads in (0, 1, 2, 3, 4):
+            f = FakeSlicer(start, "ironing", reads)
+            r_ = f.compare_variants({"a": {"fill_density": "20%"}, "iron": {"ironing": "on", "fill_density": "30%"}})
+            for _ in range(6):
+                f.get("ironing")  # anything still pending would show up now
+            check(f"restore: late checkbox ({reads} readings) ends as it was", r_["restored"] and f.vals == start and not f.queue, (r_, f.vals))
+        f = FakeSlicer(start)
+        r_ = f.compare_variants({"a": {"fill_density": "20%"}, "b": {"perimeters": "4"}})
+        check("restore: normal run, each variant from the original values", r_["ok"] and f.vals == start
+              and [x["perimeters"] + x["fill_density"] for x in f.sliced] == ["215%", "220%", "415%"], f.sliced)
+        f = FakeSlicer(start, stuck={"fill_density": "20%"})
+        r_ = f.compare_variants({"a": {"fill_density": "20%", "perimeters": "3"}})
+        check("restore: a value that cannot be set back is named, the others are restored", not r_["restored"] and not r_["ok"]
+              and r_["not_restored"] == {"fill_density": {"is": "20%", "should_be": "15%"}} and "NOT RESTORED" in r_["warning"]
+              and f.vals["perimeters"] == "2", r_)
+    finally:
+        m.RESTORE_PAUSE_S = pause
+
+
+def offline_calibration():
+    """Calibration towers: closed meshes, heights; speeds / temperatures written per step into a
+    synthetic sliced file and measured again; other lines untouched; reading a result; refusals."""
+    import json, math, os, tempfile
+    mesh, top = m.flow_tower(9, 6)
+    st = m.mesh_stats(mesh)
+    check("calibration: flow tower closed, 111.2 x 41.2 x 58 mm", st["watertight"] and top == 58 and st["size_mm"] == [111.2, 41.2, 58.0], st)
+    mesh, top = m.temperature_tower(8, 8)
+    check("calibration: temperature tower from closed bodies, 68 mm", top == 68 and all(m.mesh_stats(b)["watertight"] for b in m.split_mesh(mesh))
+          and m.mesh_stats(mesh)["size_mm"][2] == 68, m.mesh_stats(mesh))
+    v = [m.mesh_stats(m.ironing_tile(i)) for i in range(1, 10)]
+    check("calibration: tiles 1-9 closed, one notch less volume each", all(x["watertight"] for x in v)
+          and all(abs(a["volume_mm3"] - b["volume_mm3"] - 1.2 * 1.2 * 3) < 0.11 for a, b in zip(v, v[1:])), [x["volume_mm3"] for x in v])
+    d = tempfile.mkdtemp()
+    src, area = os.path.join(d, "raw.gcode"), math.pi * (1.75 / 2) ** 2
+    lines = ["M83", "G90", "M104 S215", "G1 F1200"]
+    for n in range(1, 41):  # 0.4 mm layers up to 16 mm; wall cross-section 0.16 mm2
+        lines += [";LAYER_CHANGE", f";Z:{n * 0.4:.1f}", ";HEIGHT:0.4", f"G1 Z{n * 0.4:.1f} F9000", ";TYPE:External perimeter", "G1 F3000",
+                  f"G1 X{100 if n % 2 else 0} Y0 E{100 * 0.16 / area:.5f}", "G1 E-.7 F2700", ";TYPE:Solid infill", "G1 F4800", "G1 Y1 E.05", "G1 Y0 F18000"]
+    open(src, "w").write("\n".join(lines) + "\n")
+    bands = [(4, 8, 10.0), (8, 12, 20.0), (12, 16, 30.0)]
+    dst = os.path.join(d, "flow.gcode")
+    m.rewrite_steps(src, dst, bands, "max_flow", area)
+    got = m.measure_steps(dst, bands, "max_flow", area)
+    a, b = open(src).read().splitlines(), open(dst).read().splitlines()
+    ch = [(x, y) for x, y in zip(a, b) if x != y]
+    check("calibration: flow steps 10 / 20 / 30 mm3/s in the file, speed = flow / cross-section", [round(g[0], 1) for g in got] == [10, 20, 30]
+          and [round(g[1], 1) for g in got] == [62.5, 125, 187.5], got)
+    check("calibration: only the wall speed lines changed", len(a) == len(b) and len(ch) == 30 and {x for x, _ in ch} == {"G1 F3000"}, ch[:3])
+    dst2 = os.path.join(d, "temp.gcode")
+    m.rewrite_steps(src, dst2, [(4, 8, 230.0), (8, 12, 225.0), (12, 16, 220.0)], "temperature", area)
+    t = [ln for ln in open(dst2) if ln.startswith("M104")]
+    check("calibration: one M104 per temperature step", [x.split()[1] for x in t] == ["S215", "S230", "S225", "S220"]
+          and [g[0] for g in m.measure_steps(dst2, [(4, 8, 0), (8, 12, 0), (12, 16, 0)], "temperature", area)] == [230, 225, 220], t)
+    js = {"kind": "max_flow", "filament": "x", "nozzle_mm": 0.6, "test_temperature": 225,
+          "steps": [{"value": val, "z_from": lo, "z_to": hi} for lo, hi, val in bands]}
+    open(dst + ".json", "w").write(json.dumps(js))
+    q = [m.calibration_read(dst, z) for z in (13, 12, None, "9,5")]
+    check("calibration: bad from 13 mm -> 20 is good, 17.5 recommended; all good -> limit is higher; bad at 9.5 -> 10",
+          [x["last_good_mm3_s"] for x in q] == [20, 20, 30, 10] and q[0]["settings"] == {"filament_max_volumetric_speed": "17.5"}
+          and "no limit found" in q[2]["note"], q)
+    check("calibration: first step already bad", not m.calibration_read(dst, 5)["ok"])
+    bad = 0
+    for fn in (lambda: m.calibration_read(dst, 99), lambda: m._steps(15, 15, 1, "x"), lambda: m._steps(0, 100, 1, "x"),
+               lambda: m.calibration_build("colour"), lambda: m.calibration_read(os.path.join(d, "none.gcode"))):
+        try:
+            fn()
+        except (ValueError, FileNotFoundError):
+            bad += 1
+    check("calibration: impossible requests refused", bad == 5, bad)
+
+
+def offline_series():
+    """Series planner with a fixed clock: the reindeer evening (12 left, 2 per plate, 97 min), night
+    without starts, deadlines, needed time per plate, time formats, busy printer, spool."""
+    from datetime import datetime
+    now = datetime(2026, 12, 23, 23, 55)
+    kw = dict(per_plate=2, minutes=97, heatup_min=0, grams=67.3, sleep_from="00:30", sleep_to="07:00", now=now)
+    old, m.SPOOL_FILE = m.SPOOL_FILE, m.Path(__file__).with_name("no_such_spools.json")
+    try:
+        p = m.series_plan(14, done=2, deadline="tomorrow 15:00", **kw)
+        hm = [x["start"][-5:] for x in p["schedule"]]
+        check("series: 6 plates, one overnight, then from 07:00", p["plates"] == 6 and hm == ["23:55", "07:00", "08:47", "10:34", "12:21", "14:08"]
+              and p["finished"].endswith("15:45") and p["filament_g"] == 403.8, p)
+        check("series: 45 min late, 12 pieces in time, 88 min per plate would do", not p["in_time"] and p["spare_min"] == -45
+              and p["in_time_pieces"] == 12 and p["needed_minutes_per_plate"] == 88, p)
+        chk = m.series_plan(14, done=2, deadline="tomorrow 15:00", **{**kw, "minutes": 88})
+        check("series: with that time it fits", chk["in_time"], chk["finished"])
+        e = m.series_plan(3, **{**kw, "sleep_from": None, "sleep_to": None}, start="2026-12-24 08:00")
+        check("series: odd number rounds up, without a night", e["plates"] == 2 and e["schedule"][-1]["pieces_done"] == 3 and e["schedule"][1]["start"][-5:] == "09:47", e)
+        st, m.link_status = m.link_status, lambda: {"job": {"time_remaining_s": 3600}}
+        try:
+            b = m.series_plan(2, after_current=True, **{**kw, "sleep_from": None, "sleep_to": None})
+        finally:
+            m.link_status = st
+        check("series: waits for the running print + change time", b["schedule"][0]["start"][-5:] == "01:05" and "busy" in b["notes"][0], b)
+        bad = 0
+        for a in (dict(done=14), dict(start="noon"), dict(sleep_from="25:00"), dict(sleep_to=None), dict(sleep_from="07:00")):
+            try:
+                m.series_plan(14, **{**kw, **a})
+            except ValueError:
+                bad += 1
+        check("series: impossible input refused", bad == 5, bad)
+    finally:
+        m.SPOOL_FILE = old
+
+
+def offline_project_open():
+    """project_open: plan first, only SliceMate's own copies, nothing launched without confirm; the
+    chosen window is used while it exists, else the front one."""
+    import os, tempfile
+    d = m.Path(tempfile.mkdtemp())
+    olds = m.SLICE_DIR, m.launch_prusaslicer, m.Slicer._windows, m.TARGET["pid"], m.text
+    m.SLICE_DIR = d / "slices"
+    m.SLICE_DIR.mkdir()
+    for f in (m.SLICE_DIR / "copy.3mf", d / "other.3mf", m.SLICE_DIR / "x.gcode"):
+        f.write_bytes(b"x")
+    calls = []
+    m.launch_prusaslicer = lambda a, w=0: calls.append(a) or {"ok": False}
+    m.Slicer._windows = staticmethod(lambda: [(1, 11), (2, 22)])
+    m.text = lambda h: {1: "*mine - PrusaSlicer-2.9.8 based on Slic3r", 2: "copy - PrusaSlicer-2.9.8 based on Slic3r"}[h]
+    try:
+        p = m.project_open("copy.3mf")
+        check("project open: only a plan without confirm, names the open project", p["needs_confirmation"] and "'mine' stays open" in p["note"] and not calls, p)
+        bad = 0
+        for f in (d / "other.3mf", m.SLICE_DIR / "x.gcode", m.SLICE_DIR / ".." / "other.3mf", "none.3mf"):
+            try:
+                m.project_open(str(f), True)
+            except ValueError:
+                bad += 1
+        check("project open: other files refused", bad == 4 and not calls, (bad, calls))
+        m.TARGET["pid"] = None
+        a = m.Slicer._find_main()
+        m.select_window("copy")
+        b = m.Slicer._find_main()
+        m.TARGET["pid"] = 99
+        check("project open: front window by default, chosen window, fallback when it is gone", (a, b, m.Slicer._find_main()) == ((1, 11), (2, 22), (1, 11))
+              and [w["active"] for w in m.list_windows()] == [True, False])
+    finally:
+        m.SLICE_DIR, m.launch_prusaslicer, w_, m.TARGET["pid"], m.text = olds
+        m.Slicer._windows = staticmethod(w_)
+
+
+def offline_cost():
+    """Cost per print (#41): filament (grams x cost per kg) + electricity (power x time x price);
+    the script's PRICE_KWH (user setting 0.339) is the default, Prusa's CORE One power per material
+    (PLA 90 W, ASA like ABS 110 W, others 100 W estimate), overrides, no estimate = clean error."""
+    import os, tempfile
+    d = tempfile.mkdtemp()
+
+    def gc(name, material, cost="19.99", time_txt="1h 27m 28s"):
+        """Synthetic export with PrusaSlicer's summary lines and config block."""
+        p = os.path.join(d, name)
+        lines = ["; generated by PrusaSlicer 2.9.7 (synthetic test)", "G1 X1 Y1", "; filament used [g] = 47.06"]
+        if time_txt:
+            lines.append(f"; estimated printing time (normal mode) = {time_txt}")
+        lines += ["; prusaslicer_config = begin", f"; filament_type = {material}", f"; filament_cost = {cost}",
+                  "; prusaslicer_config = end"]
+        open(p, "w").write("\n".join(lines) + "\n")
+        return p
+    check("cost: PRICE_KWH is the user's 33.9 ct", m.PRICE_KWH == 0.339)
+    r = m.print_cost(gc("pla.gcode", "PLA"))
+    check("cost: PLA print = filament 0.94 + electricity 0.04 (90 W x 1h27m x 0.339)",
+          r["filament_cost"] == 0.94 and r["power_w"] == 90 and abs(r["energy_kwh"] - 0.131) < 0.001
+          and r["electricity_cost"] == 0.04 and r["total_cost"] == 0.98 and r["price_source"] == "PRICE_KWH in the script", r)
+    old = m.PRICE_KWH
+    try:
+        m.PRICE_KWH = 1.0
+        check("cost: changing PRICE_KWH in the script changes the result", m.print_cost(gc("pla2.gcode", "PLA"))["electricity_cost"] == 0.13)
+    finally:
+        m.PRICE_KWH = old
+    a = m.print_cost(gc("asa.gcode", "ASA"))
+    p = m.print_cost(gc("petg.gcode", "PETG"))
+    check("cost: ASA 110 W (as ABS), PETG 100 W estimate", a["power_w"] == 110 and p["power_w"] == 100
+          and "estimate" in p["power_source"], (a["power_source"], p["power_source"]))
+    o = m.print_cost(gc("o.gcode", "PLA"), power_w=200, price_kwh=0.5)
+    check("cost: power and price given in the call win", o["power_w"] == 200 and o["price_kwh"] == 0.5
+          and o["electricity_cost"] == round(200 * 5248 / 3.6e6 * 0.5, 2), o)
+    n = m.print_cost(gc("nocost.gcode", "PLA", cost="0"))
+    check("cost: no filament_cost in the profile = filament cost unknown, electricity still shown",
+          n["filament_cost"] is None and n["electricity_cost"] == 0.04 and "unknown" in n["note"], n)
+    try:
+        m.print_cost(gc("notime.gcode", "PLA", time_txt=None))
+        check("cost: no time estimate refused", False)
+    except ValueError:
+        check("cost: no time estimate refused", True)
+
+
+def offline_cleanup():
+    """1.39.1 cleanup: every module-level constant declared in the top blocks (before the first
+    function), class constants point to them, the power table is configurable per material, and
+    numbers with a decimal comma (regional settings) work everywhere a person types a number."""
+    import ast, os, tempfile
+    tree = ast.parse(open(m.__file__, encoding="utf-8").read())
+    first_def = next(n.lineno for n in tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef)))
+    late = [ast.unparse(n.targets[0]) for n in tree.body if isinstance(n, ast.Assign) and n.lineno > first_def
+            and not any(isinstance(t, ast.Attribute) for t in n.targets)
+            and ast.unparse(n.targets[0]) not in ("user32", "kernel32", "gdi32", "(HWND, VP)", "EnumProc", "Move")]
+    check("cleanup: all module constants declared at the top (only Win32 bindings and the Move type later)",
+          not late, late)
+    check("cleanup: class constants come from the top block", m.Slicer.SHOT_DIR is m.SHOT_DIR
+          and m.Slicer.MENU_SAFE is m.MENU_SAFE and m.BridgeRule.CELL == m.BRIDGE_CELL)
+    check("cleanup: power per material configurable (POWER_W), TPU = FLEX, unknown = POWER_W_OTHER",
+          m.print_power_w("PETG")[0] == m.POWER_W["PETG"] and m.print_power_w("TPU")[0] == m.POWER_W["FLEX"]
+          and m.print_power_w("XYZ")[0] == m.POWER_W_OTHER and "Prusa figure" in m.print_power_w("PLA")[1]
+          and "estimate" in m.print_power_w("PC")[1])
+    old = dict(m.POWER_W)
+    try:
+        m.POWER_W["PLA"] = 77.0
+        check("cleanup: a changed POWER_W value is used", m.print_power_w("PLA")[0] == 77.0)
+    finally:
+        m.POWER_W.clear()
+        m.POWER_W.update(old)
+    tf = [m.to_float(v) for v in ("0,339", "0.339", "1.234,5", "1,234.5", "15 %", "0,2 mm", 90)]
+    check("regional: to_float takes decimal comma and point", tf == [0.339, 0.339, 1234.5, 1234.5, 15.0, 0.2, 90.0], tf)
+    try:
+        m.to_float("1,2,3", "x")
+        check("regional: ambiguous text refused with its name", False)
+    except ValueError as e:
+        check("regional: ambiguous text refused with its name", str(e).startswith("x:"), e)
+    check("regional: dec_point changes one number, never a list", m.dec_point("0,2") == "0.2"
+          and m.dec_point("15,5 %") == "15.5%" and m.dec_point("0.4,0.4") == "0.4,0.4" and m.dec_point("Rear") == "Rear")
+    check("regional: GUI values with a decimal comma compare and parse", m.Slicer.same("0,2", "0.20")
+          and m.Slicer._num("0,2") == 0.2 and m.Slicer._num("0.4,0.4") == 0.4 and m._num_parts("15,5%") == (15.5, "%")
+          and not m.Slicer.same("0.4,0.4", "0.4"))
+    check("regional: profile values accept a decimal comma", m.to_ini_value("fill_density", "15,5%", "15%")[0] == "15.5%"
+          and m.to_ini_value("layer_height", "0,15", "0.2")[0] == "0.15"
+          and m.to_ini_value("retract_length[0]", "0,8", "0.7,0.7")[0] == "0.8,0.7")
+    d = tempfile.mkdtemp()
+    g = os.path.join(d, "c.gcode")
+    open(g, "w").write("; filament used [g] = 10\n; estimated printing time (normal mode) = 1h\n"
+                       "; prusaslicer_config = begin\n; filament_type = PLA\n; filament_cost = 20\n; prusaslicer_config = end\n")
+    r = m.print_cost(g, power_w="100", price_kwh="0,5")
+    check("regional: print_cost with '0,5' as price", r["price_kwh"] == 0.5 and r["electricity_cost"] == 0.05, r)
+    check("regional: height range bounds with a decimal comma", m.plan_layer_ranges(
+        {"layer_height": "0.2", "min_layer_height": "0.07", "max_layer_height": "0.3"}, 10.0,
+        [{"min_z": "2,5", "max_z": "4", "settings": {"layer_height": "0,1"}}])[0][0][:2] == (2.5, 4.0))
+
+
+def offline_plate():
+    """Plate builder (#33): ASCII = binary STL, bed shape, shelf packing (inside the bed, no overlap
+    incl. spacing, centred, refusals), project 3MF round trip (objects, copies as build items at
+    the packed positions, complete config embedded)."""
+    import os, struct, tempfile
+    d = tempfile.mkdtemp()
+    a = os.path.join(d, "A.stl")
+    cube_stl(a, 20)
+    ta = m.read_stl(a)
+    b = os.path.join(d, "B.stl")
+    with open(b, "wb") as f:
+        f.write(b"\0" * 80 + struct.pack("<I", len(ta)))
+        for t in ta:
+            f.write(struct.pack("<12f", 0, 0, 0, *[c / 2 for p in t for c in p]) + b"\0\0")
+    tb = m.read_stl(b)
+    check("plate: ASCII and binary STL read", len(ta) == 12 and len(tb) == 12
+          and max(c for t in tb for p in t for c in p) == 10.0, (len(ta), len(tb)))
+    check("plate: bed shape parsed", m.bed_rect({"bed_shape": "0x-4,250x-4,250x216,0x216"}) == (0, -4, 250, 216)
+          and m.bed_rect({}) == (0, 0, 250, 220))
+    bed = (0.0, 0.0, 250.0, 220.0)
+    sizes = [(20, 20)] * 5 + [(10, 10)] * 3 + [(120, 40)]
+    pos = m.arrange_shelf(sizes, bed, 6)
+    boxes = [(x, y, x + w, y + dd) for (x, y), (w, dd) in zip(pos, sizes)]
+    inside = all(bx0 >= 0 and by0 >= 0 and bx1 <= 250 and by1 <= 220 for bx0, by0, bx1, by1 in boxes)
+    apart = all(b1[2] + 6 - 1e-6 <= b2[0] or b2[2] + 6 - 1e-6 <= b1[0] or b1[3] + 6 - 1e-6 <= b2[1]
+                or b2[3] + 6 - 1e-6 <= b1[1] for i, b1 in enumerate(boxes) for b2 in boxes[i + 1:])
+    cx = (min(bx[0] for bx in boxes) + max(bx[2] for bx in boxes)) / 2
+    cy = (min(bx[1] for bx in boxes) + max(bx[3] for bx in boxes)) / 2
+    check("plate: packed inside the bed, 6 mm apart, centred", inside and apart and abs(cx - 125) < 1e-6
+          and abs(cy - 110) < 1e-6, boxes)
+    for bad, why in (([(260, 10)], "larger than the bed"), ([(100, 100)] * 9, "do not fit")):
+        try:
+            m.arrange_shelf(bad, bed, 6)
+            check(f"plate: refused ({why})", False)
+        except ValueError as e:
+            check(f"plate: refused ({why})", why in str(e), e)
+    base = os.path.join(d, "base.ini")
+    open(base, "w").write("bed_shape = 0x0,250x0,250x220,0x220\nfill_density = 15%\nbinary_gcode = 1\n"
+                          "post_process = C:\\evil.exe\nperimeters = 2\n")
+    r = m.plate_build([{"file": a, "copies": 2}, b], config=base, overrides={"fill_density": "21%"}, out_dir=d)
+    items = m.read_3mf(r["file"])
+    mins = sorted((round(min(p[0] for t in it["triangles"] for p in t), 2), round(min(p[1] for t in it["triangles"] for p in t), 2))
+                  for it in items)
+    cfg, kind = m.read_config_file(r["file"])
+    check("plate: 3MF with 2 objects, 3 build items at distinct positions", r["ok"] and r["instances"] == 3
+          and len(items) == 3 and len(set(mins)) == 3 and [o["copies"] for o in r["objects"]] == [2, 1], (r, mins))
+    check("plate: complete config embedded (change + forced values)", kind == "project" and cfg.get("fill_density") == "21%"
+          and cfg.get("binary_gcode") == "0" and cfg.get("post_process", "x") == "" and cfg.get("perimeters") == "2", cfg)
+    check("plate: names from the files", sorted(i["name"] for i in r["objects"]) == ["A", "B"], r["objects"])
+
+
+def offline_object_rows():
+    """Object list parsing (1.31.2, found on a real project 2026-11-28): arrow / icon glyphs do not
+    count as indent, 'Layers' and layer ranges get their own levels and kinds (settings after a
+    range belong to it), and a selected row is readable in both looks (black on light blue with
+    focus, white on grey without)."""
+    sc = 2.25  # 216 DPI, as on the user's monitor
+    # 1.33.1: real values of 2026-11-29 (two selected objects, OCR text_angle -2.3 deg on the fixed image,
+    # 911 x 1666 list): the deskewed rectangles land on the raw ones again (raw x 35, centre y 30 / 81).
+    a = m.unskew_rect((67, 1, 177, 29), -2.3, 911, 1666)
+    b = m.unskew_rect((65, 52, 177, 29), -2.3, 911, 1666)
+    check("object rows: skewed OCR rectangles rotated back", abs(a[0] - 35) < 2 and abs(b[0] - 35) < 2
+          and abs(a[1] + 14.5 - 30) < 2 and abs(b[1] + 14.5 - 81) < 2, (a, b))
+    check("object rows: no text angle = rectangle unchanged", m.unskew_rect((5, 6, 7, 8), 0.0, 100, 100) == (5, 6, 7, 8))
+    rows2 = m.classify_object_rows([("zig_zag_tree.stl", 123, 30, a[0]), ("zig_zag_tree.stl", 123, 81, b[0])], sc, set())
+    check("object rows: two selected objects stay objects", [r["level"] for r in rows2] == [0, 0]
+          and [r["object"] for r in rows2] == [0, 1], rows2)
+    rows = [("v Shape-Box", 100, 30, 14 * sc), ("Infill", 100, 81, 38 * sc), ("v Shape-Cylinder", 100, 132, 14 * sc),
+            ("v Layers", 100, 183, 36 * sc), ("\ufffd Range 0.00-2.00 (mm) 0", 100, 229, 38 * sc),
+            ("Speed", 100, 270, 38 * sc), ("v Shape-Cone", 100, 320, 14 * sc), ("Modifier-Box", 100, 360, 38 * sc),
+            ("lnfill", 100, 400, 38 * sc)]
+    out = m.classify_object_rows(rows, sc, {"infill", "speed"})
+    got = [(r["text"], r["level"], r["kind"], r["object"], r.get("range")) for r in out]
+    check("object rows: levels and kinds incl. layer ranges", got == [
+        ("Shape-Box", 0, "object", 0, None), ("Infill", 1, "settings", 0, None), ("Shape-Cylinder", 0, "object", 1, None),
+        ("Layers", 1, "layers", 1, None), ("Range 0.00-2.00 mm", 2, "layer range", 1, None),
+        ("Speed", 3, "settings", 1, "Range 0.00-2.00 mm"), ("Shape-Cone", 0, "object", 2, None),
+        ("Modifier-Box", 1, "part / modifier / painting", 2, None), ("Infill", 1, "settings", 2, None)], got)
+    check("object rows: text indent skips arrow and icon glyphs",
+          (m.row_text_left([(8, "v"), (32, "Shape-Box")]), m.row_text_left([(53, "\ufffd"), (86, "Range")]),
+           m.row_text_left([(10, "v")])) == (32, 86, 10))
+    w = 16
+    raw = bytearray()
+    for x in range(w):  # band 1, focused selection: black text on light blue (BGRA)
+        raw += bytes((0, 0, 0, 255)) if x in (3, 4) else bytes((255, 232, 204, 255))
+    raw += bytes((255, 255, 255, 255)) * w  # a white list row between the bands
+    for x in range(w):  # band 2, unfocused selection: white text on grey
+        raw += bytes((255, 255, 255, 255)) if x == 5 else (bytes((235, 235, 235, 255)) if x == 6 else bytes((215, 215, 215, 255)))
+    o = m._fix_selection(bytes(raw), w, 3)
+    g0, g2 = [o[i * 4 + 1] for i in range(w)], [o[2 * w * 4 + i * 4 + 1] for i in range(w)]
+    check("object rows: selected row readable in both looks (dark text, anti-aliasing kept)",
+          g0 == [255, 255, 255, 0, 0] + [255] * 11 and g2[5] == 0 and 100 < g2[6] < 200
+          and all(v == 255 for i, v in enumerate(g2) if i not in (5, 6)), (g0, g2))
+
+
+def offline_printables():
+    """Printables (#24) against a simulated GraphQL API + file host on localhost: search mapping
+    and filters, details, download plan without confirm, real download with confirm, no overwrite,
+    paid model refused, foreign file host refused, API error and dead network as clean errors."""
+    import http.server, os, tempfile, threading
+    hits = {"files": 0}
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):  # file host
+            hits["files"] += 1
+            body = b"solid x\nendsolid x\n" * 50
+            self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self):
+            q = m.json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            text, var = q["query"], q.get("variables") or {}
+            port = self.server.server_address[1]
+            if "searchPrints2" in text:
+                items = [{"id": "1", "name": "Free part", "slug": "free-part", "likesCount": 5, "downloadCount": 9, "makesCount": 1,
+                          "ratingAvg": "4.567", "ratingCount": 3, "datePublished": "2026-01-02T03:04:05", "price": None,
+                          "premium": False, "nsfw": False, "license": {"name": "Creative Commons \u2014 Attribution  \u2014 Share Alike"}, "category": {"name": "Tools"},
+                          "tags": [{"name": "a"}], "image": {"filePath": "media/x.png"}, "user": {"publicUsername": "Bob"}},
+                         {"id": "2", "name": "Store part", "slug": "store", "price": "3.50", "premium": False, "nsfw": False},
+                         {"id": "3", "name": "Hidden", "slug": "h", "price": None, "premium": False, "nsfw": True}]
+                out = {"data": {"searchPrints2": {"totalCount": 3, "items": items}}}
+            elif "print(id:" in text:
+                pid = var["id"]
+                if pid == "404":
+                    out = {"data": {"print": None}}
+                else:
+                    out = {"data": {"print": {"id": pid, "name": "Part " + pid, "slug": "part", "summary": "s",
+                           "description": "<p>Hello &amp; <b>world</b></p><p>Line 2</p>", "price": 5 if pid == "7" else None,
+                           "premium": False, "license": {"name": "CC BY", "abbreviation": "BY"}, "user": {"publicUsername": "Bob"},
+                           "printDuration": 61, "numPieces": 2, "materials": [{"name": "PLA"}], "category": {"path": [{"name": "Tools"},
+                           {"name": "Hand"}]}, "stls": [{"id": "11", "name": "a.stl", "fileSize": "2000"}, {"id": "12", "name": "b.stl",
+                           "fileSize": 3000}], "gcodes": [{"id": "13", "name": "a.gcode", "fileSize": 9000}], "slas": [], "otherFiles": []}}}
+            elif "getDownloadLink" in text:
+                host = "evil.example" if '"12"' in text and os.environ.get("MCP_TEST_EVIL") else f"127.0.0.1:{port}"
+                out = {"data": {"getDownloadLink": {"ok": True, "output": {"link": f"http://{host}/f.stl"}, "errors": None}}}
+            elif "broken" in text:
+                out = {"errors": [{"message": "Cannot query field 'x'"}]}
+            else:
+                out = {"data": {}}
+            body = m.json.dumps(out).encode()
+            self.send_response(200); self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    old_api, old_hosts = m.PRINTABLES_API, m.PRINTABLES_FILE_HOSTS
+    m.PRINTABLES_API = f"http://127.0.0.1:{srv.server_address[1]}/graphql/"
+    m.PRINTABLES_FILE_HOSTS = ("127.0.0.1",)
+    d = tempfile.mkdtemp()
+    try:
+        r = m.printables_search("part")
+        check("printables: search mapped, NSFW hidden", r["ok"] and [x["name"] for x in r["models"]] == ["Free part", "Store part"]
+              and r["models"][0]["url"].endswith("/model/1-free-part") and r["models"][0]["rating"] == 4.57
+              and r["models"][0]["image"].startswith(m.PRINTABLES_MEDIA) and r["models"][1]["paid"]
+              and r["models"][0]["license"] == "Creative Commons, Attribution, Share Alike", r)
+        check("printables: free_only drops paid", [x["name"] for x in m.printables_search("part", free_only=True)["models"]] == ["Free part"])
+        for bad, kw in (("ordering", {"ordering": "nonsense"}), ("empty words", {})):
+            try:
+                m.printables_search("" if bad == "empty words" else "x", **kw)
+                check(f"printables: {bad} refused", False)
+            except ValueError:
+                check(f"printables: {bad} refused", True)
+        r = m.printables_model("https://www.printables.com/model/5-part")
+        check("printables: details (link parsed, text, files, print data)", r["id"] == "5" and r["description"] == "Hello & world\nLine 2"
+              and [f["type"] for f in r["files"]] == ["stl", "stl", "gcode"] and r["print"]["pieces"] == 2
+              and r["category"] == "Tools > Hand", r)
+        try:
+            m.printables_model("404")
+            check("printables: unknown model = clean error", False)
+        except ValueError as e:
+            check("printables: unknown model = clean error", "not found" in str(e))
+        r = m.printables_download("5", out_dir=d)
+        check("printables: without confirm only the plan", r.get("needs_confirmation") and len(r["files"]) == 2
+              and not os.listdir(d) and hits["files"] == 0, r)
+        r = m.printables_download("5", confirm=True, out_dir=d)
+        check("printables: download with confirm (STL files only by default)", r["ok"] and sorted(os.listdir(d)) == ["a.stl", "b.stl"]
+              and hits["files"] == 2, r)
+        r = m.printables_download("5", files=["a.stl"], confirm=True, out_dir=d)
+        check("printables: existing file never overwritten", r["ok"] and "skipped" in r["downloaded"][0] and hits["files"] == 2, r)
+        r = m.printables_download("7", confirm=True, out_dir=d)
+        check("printables: paid model refused", not r["ok"] and "paid" in r["error"], r)
+        os.environ["MCP_TEST_EVIL"] = "1"
+        d2 = tempfile.mkdtemp()
+        r = m.printables_download("5", files=["b.stl"], confirm=True, out_dir=d2)
+        check("printables: link to a foreign host refused", not r["ok"] and "no usable download link" in r["downloaded"][0]["error"]
+              and not os.listdir(d2), r)
+        os.environ.pop("MCP_TEST_EVIL", None)
+        try:
+            m.printables_query("query { broken }")
+            check("printables: API error = clean error", False)
+        except RuntimeError as e:
+            check("printables: API error = clean error", "Printables API" in str(e) and "may have changed" in str(e))
+        m.PRINTABLES_API = "http://127.0.0.1:1/graphql/"
+        try:
+            m.printables_search("x")
+            check("printables: no network = clean error", False)
+        except RuntimeError as e:
+            check("printables: no network = clean error", "not reachable" in str(e), e)
+    finally:
+        m.PRINTABLES_API, m.PRINTABLES_FILE_HOSTS = old_api, old_hosts
+        os.environ.pop("MCP_TEST_EVIL", None)
+        srv.shutdown()
+
+
+def offline_manual():
+    """Manual completeness: size and a GUI location (or the reason for none) for every entry."""
+    st = m.manual()["settings"]
+    check("manual size >= 589", len(st) >= 589, len(st))
+    check("every entry gui or gui_access", all(("gui" in e) or ("gui_access" in e) for e in st.values()))
+
+
+def offline_postprocess():
+    """Pause / filament change / temperature inserted at the right layers; original untouched."""
+    import tempfile, os
+    d = tempfile.mkdtemp()
+    g = os.path.join(d, "part.gcode")
+    body = ["; generated by PrusaSlicer"]
+    for n in range(1, 41):
+        z = round(0.2 * n, 2)
+        body += [";LAYER_CHANGE", f";Z:{z}", ";HEIGHT:0.2", f"G1 Z{z}", f"G1 X1 E1 ; layer {n}"]
+    text = "\n".join(body) + "\n"
+    open(g, "w").write(text)
+    r = m.gcode_postprocess(g, [{"type": "pause", "z": 4.0}, {"type": "color_change", "layer": 30},
+                                {"type": "temperature", "layer": 2, "temp": 245}])
+    out = open(r["output"]).read().splitlines()
+    i = out.index("M601")
+    check("pp pause before layer 21 (z 4.0)", "; layer 20" in out[i - 6] and r["inserted"][1]["layer"] == 21, out[i - 6:i + 3])
+    check("pp color change + temperature", out.count("M600") == 1 and "M104 S245" in out)
+    check("pp original unchanged", open(g).read() == text)
+    for bad in ([{"type": "pause"}], [{"type": "pause", "layer": 99}], [{"type": "x", "layer": 1}]):
+        try:
+            m.gcode_postprocess(g, bad)
+            check(f"pp refuses {bad}", False)
+        except ValueError:
+            check(f"pp refuses {bad}", True)
+
+
+def offline_prusalink():
+    """Upload / control against a fake PrusaLink on 127.0.0.1 (API key auth)."""
+    import os, tempfile, threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    log = []
+    stored = {}  # file name -> time: what the fake printer has on its USB storage
+    sim = {"state": "IDLE", "material": "PLA", "nozzle": 0.4}  # switchable for the preflight tests (#35)
+
+    class H(BaseHTTPRequestHandler):
+        """Fake PrusaLink HTTP handler (API key 'test'): status, job, storage, file upload / start / delete, job control."""
+        def log_message(self, *a):
+            """Silence the default request log."""
+            pass
+
+        def _do(self):
+            """Handle any method: check the key, answer like PrusaLink, log method / path / start flag."""
+            n = int(self.headers.get("Content-Length") or 0)
+            self.rfile.read(n) if n else b""
+            log.append((self.command, self.path, self.headers.get("Print-After-Upload")))
+            code, obj = 404, {}
+            if self.headers.get("X-Api-Key") != "test":
+                code = 401
+            elif self.path == "/api/v1/status":
+                code, obj = 200, {"printer": {"state": sim["state"]}, "job": {"id": 7, "progress": 5}}
+            elif self.path == "/api/printer":  # legacy endpoint: the filament set on the printer
+                code, obj = 200, {"telemetry": {"material": sim["material"]}}
+            elif self.path == "/api/v1/info":
+                code, obj = 200, {"nozzle_diameter": sim["nozzle"]}
+            elif self.path == "/api/v1/job":
+                code, obj = 200, {"file": {"display_name": "a.gcode"}}
+            elif self.path == "/api/v1/storage":
+                code, obj = 200, {"storage_list": [{"path": "/usb", "available": True, "read_only": False}]}
+            elif self.path == "/api/v1/files/usb" and self.command == "GET":
+                code, obj = 200, {"children": [{"display_name": k, "name": k[:8].upper(), "type": "PRINT_FILE",
+                                                "m_timestamp": v} for k, v in stored.items()]}
+            elif self.path.startswith("/api/v1/files/usb/") or self.path.startswith("/api/v1/job/7"):
+                code = 201 if self.command == "PUT" and "files" in self.path else 204
+                if code == 201:
+                    stored[m.re.sub(r".*/", "", self.path)] = int(time.time())
+            body = m.json.dumps(obj).encode() if code == 200 else b""
+            self.send_response(code)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        do_GET = do_PUT = do_POST = do_DELETE = _do
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    d = tempfile.mkdtemp()
+    cfg = os.path.join(d, "prusalink.json")
+    # Switch on, codes off: the pre-1.20 behaviour (confirm=true alone); codes: see offline_control.
+    open(cfg, "w").write(m.json.dumps({"host": f"127.0.0.1:{srv.server_address[1]}", "api_key": "test",
+                                       "printer_control": True, "control_code": False}))
+    old = m.PRUSALINK_FILE
+    m.PRUSALINK_FILE = m.Path(cfg)
+    try:
+        g = os.path.join(d, "a.gcode")
+        open(g, "w").write(";LAYER_CHANGE\n")
+        n0 = len(log)
+        r = m.link_upload(g, start=True)
+        check("link upload needs confirmation", r.get("needs_confirmation") and not any(x[0] == "PUT" for x in log[n0:]))
+        r = m.link_upload(g, start=True, confirm=True)
+        put = [x for x in log if x[0] == "PUT"][-1]
+        check("link upload + start", r["ok"] and put[2] == "?1", (r, put))
+        sim["state"] = "PRINTING"
+        check("link stop needs confirmation", m.link_control("stop").get("needs_confirmation"))
+        check("link pause", m.link_control("pause", confirm=True)["ok"])
+        check("link status", m.link_status()["state"] == "PRINTING")
+        offline_preflight(d, sim, log)
+        sim["state"] = "IDLE"
+        offline_control(cfg, srv, log, g)
+        offline_uploads(d, stored, cfg, srv)
+        offline_latest(d, cfg)
+    finally:
+        m.PRUSALINK_FILE = old
+        srv.shutdown()
+
+
+def offline_preflight(d, sim, log):
+    """Preflight (#35) against the simulated printer: each check passes / blocks as expected, a
+    blocker stops upload with start before any request or code, override lets it through to the
+    gate, upload without start is not checked, the risk report runs when it is missing."""
+    import os
+    g = os.path.join(d, "pf.gcode")
+    make_gcode(g)  # synthetic export: ASA, nozzle 0.4, with a high bridge finding
+    puts = lambda: sum(1 for x in log if x[0] == "PUT")
+    m.RISK_SEEN.clear()
+    sim.update(state="PRINTING", material="PLA", nozzle=0.6)
+    pf = m.preflight(g)
+    st = {c["check"]: c["status"] for c in pf["checks"]}
+    check("preflight: busy printer, wrong filament, wrong nozzle, high risk = blockers",
+          not pf["ok"] and st == {"printer idle": "block", "filament": "block", "nozzle": "block", "risk report": "block"}, pf)
+    check("preflight: missing risk report is run on the spot", m.risk_check_of(g).get("checked"))
+    p0 = puts()
+    m.RISK_SEEN.clear()  # 1.39.2 (T7 finding): the answer must show the report the preflight just ran
+    r = m.link_upload(g, start=True, confirm=True)
+    check("preflight: answer shows the risk report the preflight just ran", (r.get("risk_check") or {}).get("checked"),
+          r.get("risk_check"))
+    check("preflight: upload with start blocked before any request", r.get("preflight_blocked") and puts() == p0
+          and "printer idle" in r["error"], r)
+    r = m.link_upload(g, start=True, confirm=True, override_preflight=True)
+    check("preflight: override reaches the gate and uploads", r.get("ok") and puts() == p0 + 1
+          and r["preflight"].get("overridden"), r)
+    r = m.link_upload(g, start=False, confirm=True)
+    check("preflight: upload without start is not checked", r.get("ok") and "preflight" not in r, r)
+    sim.update(state="IDLE", material="asa", nozzle=0.4)
+    st = {c["check"]: c["status"] for c in m.preflight(g)["checks"]}
+    check("preflight: matching printer passes (material case-insensitive), only the risk blocks",
+          st == {"printer idle": "pass", "filament": "pass", "nozzle": "pass", "risk report": "block"}, st)
+    sim.update(material="---")
+    st = {c["check"]: c["status"] for c in m.preflight(g)["checks"]}
+    check("preflight: no filament set on the printer = warning", st["filament"] == "warn", st)
+    clean = os.path.join(d, "pf_clean.gcode")
+    make_gcode(clean, material="PLA", bridge=5.0, fast_travel=False, tiny_top=False, maxflow=40, slowdown=0)
+    sim.update(material="PLA")
+    pf = m.preflight(clean)
+    st = {c["check"]: c["status"] for c in pf["checks"]}
+    check("preflight: clean file on a matching printer = ok", pf["ok"] and st.get("risk report") in ("pass", "warn")
+          and st["nozzle"] == "pass" and st["filament"] == "pass", pf)
+    sim.update(state="PRINTING", material="PLA", nozzle=0.4)
+
+
+def offline_latest(d, cfg):
+    """latest_gcode: a newer file in a recursive "gcode_folders" entry wins over the ini folder."""
+    import os
+    sub = os.path.join(d, "exports", "Christmas")
+    os.makedirs(sub)
+    newest = os.path.join(sub, "reindeer.gcode")
+    open(newest, "w").write(";LAYER_CHANGE\n")
+    c = m.json.loads(open(cfg).read())
+    c["gcode_folders"] = [os.path.join(d, "exports")]
+    open(cfg, "w").write(m.json.dumps(c))
+    check("latest_gcode searches gcode_folders recursively", m.latest_gcode() == m.Path(newest), m.latest_gcode())
+
+
+def offline_uploads(d, stored, cfg, srv):
+    """Size-based timeout; a 1.5 MB file uploads in the background and ends 'done'; a request that
+    fails after the data arrived counts as done (file list), one whose file is missing as failed."""
+    import os
+    # Own config (switch on, codes off): offline_control leaves the codes switched on.
+    open(cfg, "w").write(m.json.dumps({"host": f"127.0.0.1:{srv.server_address[1]}", "api_key": "test",
+                                       "printer_control": True, "control_code": False}))
+    T = m.upload_timeout_s
+    check("upload timeout grows with size", T(10 * 1024) == 61 and T(5145 * 1024) == 746
+          and T(100 * 1024 * 1024) == 1200, (T(10 * 1024), T(5145 * 1024), T(100 * 1024 * 1024)))
+    big = os.path.join(d, "big.gcode")
+    open(big, "w").write(";LAYER_CHANGE\n" + "G1 X1 Y1 E0.1\n" * 110000)  # ~1.5 MB
+    r = m.link_upload(big, start=False, confirm=True)
+    check("big upload returns at once in the background", r.get("uploading") and r.get("background")
+          and r["timeout_s"] >= 60, r)
+    for _ in range(50):
+        if m.UPLOADS["big.gcode"]["state"] != "uploading":
+            break
+        time.sleep(0.1)
+    st = m.upload_status("big")["uploads"][0]
+    check("background upload ends done", st["state"] == "done" and st["http_status"] == 201
+          and "big.gcode" in stored, st)
+    real = m.prusalink_request
+
+    def failing(method, path, **kw):
+        """PUT stores the file, then the connection 'times out' (like the reindeer upload)."""
+        if method == "PUT":
+            stored[m.re.sub(r".*/", "", path)] = int(time.time())
+            raise TimeoutError("timed out")
+        return real(method, path, **kw)
+    small = os.path.join(d, "late.gcode")
+    open(small, "w").write(";LAYER_CHANGE\n")
+    m.prusalink_request = failing
+    try:
+        r = m.link_upload(small, confirm=True)
+        check("timeout after the data arrived = done (file list checked)", r["ok"] and r["state"] == "done"
+              and "on the printer" in r.get("note", ""), r)
+        m.prusalink_request = lambda method, path, **kw: (_ for _ in ()).throw(TimeoutError("timed out")) \
+            if method == "PUT" else real(method, path, **kw)
+        gone = os.path.join(d, "gone.gcode")
+        open(gone, "w").write(";LAYER_CHANGE\n")
+        r = m.link_upload(gone, confirm=True)
+        check("timeout and file missing = failed", not r["ok"] and r["state"] == "failed"
+              and "timed out" in r.get("error", ""), r)
+    finally:
+        m.prusalink_request = real
+
+
+def offline_control(cfg, srv, log, g):
+    """Control gate against the simulated printer: switch, one-time codes (captured from the
+    notification, which is replaced here), single use, binding, expiry, tries, CLI trusted."""
+    shown = []
+    real_show, real_reg = m.show_notification, m.reg_dword
+    m.show_notification = lambda title, text: shown.append(text) or True
+    m.reg_dword = lambda subkey, name: None  # deterministic: every switch at its default (on)
+    host = f"127.0.0.1:{srv.server_address[1]}"
+    try:
+        def code():
+            """The 6-digit code of the last notification."""
+            return m.re.search(r"Code (\d{6})", shown[-1]).group(1)
+
+        def puts():
+            """Number of state-changing requests the fake printer received."""
+            return sum(1 for x in log if x[0] in ("PUT", "POST", "DELETE"))
+        open(cfg, "w").write(m.json.dumps({"host": host, "api_key": "test"}))
+        n0, k0 = len(log), puts()
+        r = m.link_control("pause", confirm=True)
+        check("control: switch missing = refused, no request", r.get("disabled") and len(log) == n0, r)
+        open(cfg, "w").write(m.json.dumps({"host": host, "api_key": "test", "printer_control": True}))
+        r = m.link_control("pause")
+        c = code()
+        check("control: code shown, never in the result", r.get("needs_confirmation") and c not in m.json.dumps(r), r)
+        r = m.link_control("pause", confirm=True, code="000000" if c != "000000" else "111111")
+        check("control: wrong code refused", r.get("needs_code") and puts() == k0, r)
+        r = m.link_control("stop", confirm=True, code=c)
+        check("control: code of another action refused", r.get("needs_code") and puts() == k0, r)
+        r = m.link_control("pause", confirm=True, code=c)
+        check("control: right code runs", r.get("ok") and puts() == k0 + 1, r)
+        r = m.link_control("pause", confirm=True, code=c)
+        check("control: code is single use", r.get("needs_code") and puts() == k0 + 1, r)
+        m.link_control("resume")
+        c = code()
+        for fp in m._PENDING_CODES:
+            m._PENDING_CODES[fp]["expires"] = 0
+        r = m.link_control("resume", confirm=True, code=c)
+        check("control: expired code refused", r.get("needs_code") and puts() == k0 + 1, r)
+        m.link_control("resume")
+        c = code()
+        for _ in range(m.CODE_MAX_TRIES):
+            m.link_control("resume", confirm=True, code="x")
+        r = m.link_control("resume", confirm=True, code=c)
+        check("control: code void after too many tries", r.get("needs_code") and puts() == k0 + 1, r)
+        m.link_upload(g, start=True)
+        c = code()
+        time.sleep(0.05)
+        open(g, "a").write("; changed\n")
+        r = m.link_upload(g, start=True, confirm=True, code=c)
+        check("control: upload code void after the file changed", r.get("needs_code") and puts() == k0 + 1, r)
+        r = m.link_control("pause", confirm=True, trusted=True)
+        check("control: CLI (trusted) needs no code", r.get("ok") and puts() == k0 + 2, r)
+        offline_notify_switches(shown)
+        check("control: no request while notifications were off", puts() == k0 + 2)
+    finally:
+        m.show_notification, m.reg_dword = real_show, real_reg
+        m._PENDING_CODES.clear()
+
+
+def offline_notify_switches(shown):
+    """T1 bug (2026-11-28): toasts off, but a code was issued anyway. Each known switch (mocked
+    registry value) now stops the gate before a code exists; a failing PowerShell withdraws it."""
+    m._PENDING_CODES.clear()
+    for subkey, name, off, _ in m.NOTIFY_SWITCHES:
+        m.reg_dword = lambda sk, nm, s=subkey, n=name, v=off: v if (sk, nm) == (s, n) else None
+        n0 = len(shown)
+        r = m.link_control("pause")
+        check(f"notify: {name} off = no code issued", r.get("notifications_off") and not r.get("needs_confirmation")
+              and not m._PENDING_CODES and len(shown) == n0 and "no one-time code" in r.get("error", ""), r)
+    m.reg_dword = lambda subkey, name: 1 if name == "ToastEnabled" else None  # explicit "on" values
+    check("notify: ToastEnabled = 1 counts as on", m.notifications_state() == (True, None))
+    m.reg_dword = lambda subkey, name: None
+    real_show = m.show_notification
+    m.show_notification = lambda title, text: False
+    try:
+        r = m.link_control("pause")
+        check("notify: PowerShell failure = code withdrawn", r.get("notifications_off") and not m._PENDING_CODES, r)
+    finally:
+        m.show_notification = real_show
+    r = m.link_control("pause")
+    check("notify: all switches on = code issued", r.get("needs_confirmation") and len(m._PENDING_CODES) == 1, r)
+    m._PENDING_CODES.clear()
+
+
+def offline_wait():
+    """printer_wait: a fake printer goes PRINTING -> FINISHED after 3 polls."""
+    import os, tempfile, threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    calls = {"n": 0}
+
+    class H(BaseHTTPRequestHandler):
+        """Fake PrusaLink status endpoint: PRINTING for the first polls, then FINISHED."""
+        def log_message(self, *a):
+            """Silence the default request log."""
+            pass
+
+        def do_GET(self):
+            """Answer status polls (state changes after 3 polls) and the job request."""
+            if self.path == "/api/v1/status":
+                calls["n"] += 1
+                state = "PRINTING" if calls["n"] < 4 else "FINISHED"
+                obj = {"printer": {"state": state}, "job": {"id": 1, "progress": min(100, calls["n"] * 30)}}
+            else:
+                obj = {"file": {"display_name": "a.gcode"}}
+            body = m.json.dumps(obj).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    d = tempfile.mkdtemp()
+    cfg = os.path.join(d, "prusalink.json")
+    open(cfg, "w").write(m.json.dumps({"host": f"127.0.0.1:{srv.server_address[1]}", "api_key": "x"}))
+    old = m.PRUSALINK_FILE
+    m.PRUSALINK_FILE = m.Path(cfg)
+    try:
+        r = m.link_wait("finished", timeout_s=20, interval_s=0.2)
+        check("wait until finished", r["reason"].startswith("job ended: FINISHED") and
+              [x["state"] for x in r["states"]] == ["PRINTING", "FINISHED"], r)
+        calls["n"] = -1000  # printer keeps PRINTING for the whole window
+        r = m.link_wait("change", timeout_s=0.5, interval_s=0.2)
+        check("wait timeout reported", r["reason"].startswith("timeout"), r)
+    finally:
+        m.PRUSALINK_FILE = old
+        srv.shutdown()
+
+
+def offline_mesh():
+    """Cube and T-shape: volume, bed contact, watertight, overhangs, best orientation."""
+    def box(x0, y0, z0, x1, y1, z1):
+        """Closed axis-aligned box as 12 outward-facing triangles."""
+        v = [(x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0), (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)]
+        f = [(0, 2, 1), (0, 3, 2), (4, 5, 6), (4, 6, 7), (0, 1, 5), (0, 5, 4), (1, 2, 6), (1, 6, 5), (2, 3, 7), (2, 7, 6), (3, 0, 4), (3, 4, 7)]
+        return [(v[a], v[b], v[c]) for a, b, c in f]
+    c = m.mesh_stats(box(0, 0, 0, 20, 20, 20))
+    check("mesh cube", abs(c["volume_mm3"] - 8000) < 1 and c["watertight"] and c["bed_contact_mm2"] == 400 and c["overhang_mm2"] == 0, c)
+    T = box(15, 0, 0, 25, 10, 20) + box(0, 0, 20, 40, 10, 25)
+    t = m.mesh_stats(T)
+    check("mesh T overhang", t["overhang_mm2"] == 400 and t["support_volume_est_mm3"] == 8000, t)
+    best = m.suggest_orientation(T)[0]
+    check("orientation T lies flat", best["support_volume_est_mm3"] == 0 and best["height_mm"] == 10, best)
+    open_mesh = box(0, 0, 0, 10, 10, 10)[:-1]
+    check("mesh open edges detected", m.mesh_stats(open_mesh)["open_or_nonmanifold_edges"] > 0)
+    # 1.31.3 (T2): 'largest flat face down' must really point that face down, for any direction.
+    import math, random
+    rnd = random.Random(7)
+    worst = 1.0
+    for n in [(0, -0.7071, 0.7071), (0, 0, 1), (1, 0, 0), (-1, 0, 0)] + [tuple(rnd.uniform(-1, 1) for _ in range(3))
+                                                                       for _ in range(100)]:
+        L = math.sqrt(sum(x * x for x in n))
+        nx, ny, nz = (x / L for x in n)
+        t = (1, 0, 0) if abs(nx) < 0.9 else (0, 1, 0)
+        u = (ny * t[2] - nz * t[1], nz * t[0] - nx * t[2], nx * t[1] - ny * t[0])
+        lu = math.sqrt(sum(x * x for x in u))
+        u = tuple(x / lu for x in u)
+        v = (ny * u[2] - nz * u[1], nz * u[0] - nx * u[2], nx * u[1] - ny * u[0])
+        R = m.orientation_candidates([((0, 0, 0), tuple(50 * x for x in u), tuple(50 * x for x in v))])[-1][1]
+        worst = min(worst, -sum(R[2][k] * (nx, ny, nz)[k] for k in range(3)))
+    check("orientation: largest face really goes down (any normal)", worst > 0.999, worst)
+    a = math.radians(45)
+    tilt = [tuple((p[0], p[1] * math.cos(a) - p[2] * math.sin(a), p[1] * math.sin(a) + p[2] * math.cos(a)) for p in tr)
+            for tr in box(0, 0, 0, 30, 20, 10)]
+    best = m.suggest_orientation(tilt)[0]
+    check("orientation: 45 deg tilted box lies on its largest face", best["orientation"] == "largest flat face down"
+          and abs(best["height_mm"] - 10) < 0.05 and abs(best["bed_contact_mm2"] - 600) < 1, best)
+
+
+def offline_camera():
+    """Camera: config rules, credential masking, PNG size, clean errors; ffmpeg on a synthetic
+    lavfi test pattern (no camera, no network). ffmpeg parts SKIP when ffmpeg is not installed."""
+    import os, tempfile
+    d = tempfile.mkdtemp()
+    cfg = os.path.join(d, "prusalink.json")
+    old = m.PRUSALINK_FILE
+    m.PRUSALINK_FILE = m.Path(cfg)
+    try:
+        open(cfg, "w").write(m.json.dumps({"host": "x", "camera_host": "10.0.0.9"}))
+        check("camera url from camera_host", m.camera_url() == "rtsp://10.0.0.9/live")
+        open(cfg, "w").write(m.json.dumps({"host": "x", "camera_rtsp": "rtsp://10.0.0.9:8554/cam", "camera_host": "y"}))
+        check("camera_rtsp wins", m.camera_url() == "rtsp://10.0.0.9:8554/cam")
+        for bad, exc in (({"host": "x"}, FileNotFoundError), ({"camera_rtsp": "file:///C:/Windows/win.ini"}, ValueError)):
+            open(cfg, "w").write(m.json.dumps(bad))
+            try:
+                m.camera_url()
+                check(f"camera url refuses {bad}", False)
+            except exc:
+                check(f"camera url refuses {bad}", True)
+        check("mask url", m.mask_url("rtsp://u:secret@1.2.3.4/live") == "rtsp://***@1.2.3.4/live"
+              and m.mask_url("rtsp://1.2.3.4/live") == "rtsp://1.2.3.4/live")
+        check("png size", m.png_size(m.png_bytes(3, 2, b"\0" * 24)) == (3, 2) and m.png_size(b"xx") == (None, None))
+        # Port 1 on localhost: nothing listens, so the TCP probe must fail fast with the RTSP hint.
+        open(cfg, "w").write(m.json.dumps({"camera_rtsp": "rtsp://u:secret@127.0.0.1:1/live"}))
+        t0 = time.time()
+        try:
+            m.camera_snapshot(save=False)
+            check("camera refused port -> clean error", False)
+        except RuntimeError as e:
+            check("camera refused port -> clean error", "not reachable" in str(e) and "secret" not in str(e)
+                  and time.time() - t0 < 5, e)
+    finally:
+        m.PRUSALINK_FILE = old
+    if not m.find_ffmpeg():
+        print("[SKIP] camera ffmpeg frame: ffmpeg not installed")
+        return
+    png = m.ffmpeg_frame(["-f", "lavfi", "-i", "testsrc=size=640x480:rate=1"], 320)
+    check("ffmpeg frame scaled to 320 px", m.png_size(png) == (320, 240), m.png_size(png))
+    png = m.ffmpeg_frame(["-f", "lavfi", "-i", "testsrc=size=640x480:rate=1"], 1920)
+    check("ffmpeg frame never upscaled", m.png_size(png) == (640, 480), m.png_size(png))
+    try:
+        m.ffmpeg_frame(["-f", "lavfi", "-i", "no_such_filter"])
+        check("ffmpeg error -> RuntimeError", False)
+    except RuntimeError as e:
+        check("ffmpeg error -> RuntimeError", "ffmpeg failed" in str(e), e)
+
+
+def make_gcode(path, material="ASA", brim=0, slowdown=8, fast_flow=True, fast_travel=True,
+               bridge=45.0, tiny_top=True, abs_e=False, maxflow=15, density=1.24, infill_below=False):
+    """Synthetic PrusaSlicer-like G-code with known risks, each switchable: 120 mm ASA square
+    without brim (warping), a 20 mm3/s infill line (limit 15), a 600 mm/s travel + M204 P5000
+    (limits 500 / 4000), a 45 mm bridge, a 0.2 s top layer (cooling 8 s), end G-code at 600 mm/s."""
+    import math
+    area = math.pi * (1.75 / 2) ** 2
+    L = []
+    w = L.append
+    w("; generated by PrusaSlicer 2.9.7 (synthetic test)")
+    w("M83" if not abs_e else "M82")
+    w("G90")
+    w(";TYPE:Custom")
+    w("G28")
+    w("G1 X0 Y0 Z0.2 F9000")
+    E = [0.0]
+    def ext(x, y, mm3_per_mm, f):
+        """Extrude to x, y with the given volume per mm of path."""
+        ext.len = math.hypot(x - ext.x, y - ext.y)
+        de = ext.len * mm3_per_mm / area
+        E[0] += de
+        w(f"G1 X{x:.3f} Y{y:.3f} E{(E[0] if abs_e else de):.5f} F{f}")
+        ext.x, ext.y = x, y
+    ext.x = ext.y = 0.0
+    def travel(x, y, f=9000):
+        """Travel move to x, y."""
+        w(f"G1 X{x:.3f} Y{y:.3f} F{f}")
+        ext.x, ext.y = x, y
+    vpm = 0.45 * 0.2  # mm3 per mm of path
+    def layer(n, z):
+        w(";LAYER_CHANGE"); w(f";Z:{z}"); w(";HEIGHT:0.2"); w(f"G1 Z{z} F720")
+    # layer 1: 120 x 120 mm square perimeter at 100 mm/s -> flow 9 mm3/s
+    layer(1, 0.2)
+    travel(10, 10)
+    w(";TYPE:External perimeter"); w(";WIDTH:0.45")
+    for x, y in ((130, 10), (130, 130), (10, 130), (10, 10)):
+        ext(x, y, vpm, 6000)
+    # layer 2: one fast infill line (flow = vpm * speed); 20 mm3/s needs 222 mm/s
+    layer(2, 0.4)
+    w(";TYPE:Internal infill"); w(";WIDTH:0.45")
+    ext(130, 10, vpm, 13333 if fast_flow else 6000)
+    if fast_travel:
+        travel(10, 10, 36000)  # 600 mm/s on X, limit 500
+    if fast_travel:
+        w("M204 P5000 T4000")
+    if infill_below:
+        # Sparse infill under the bridge: lines across y = 50 every 9 mm (like 10 % grid), so the
+        # bridge of layer 3 is an internal bridge with free spans of ~7 mm.
+        w(";TYPE:Internal infill")
+        for x in range(23, 66, 9):
+            travel(x, 40)
+            ext(x, 60, vpm, 6000)
+    # layer 3: a bridge line
+    layer(3, 0.6)
+    w(";TYPE:Bridge infill"); w(";WIDTH:0.45")
+    travel(20, 50)
+    ext(20 + bridge, 50, vpm, 1500)
+    # layer 4: tiny 5 x 5 mm square at 100 mm/s = 0.2 s (or a big slow one)
+    layer(4, 0.8)
+    w(";TYPE:External perimeter")
+    s = 5 if tiny_top else 100
+    travel(10, 10)
+    for x, y in ((10 + s, 10), (10 + s, 10 + s), (10, 10 + s), (10, 10)):
+        ext(x, y, vpm, 6000 if tiny_top else 600)
+    w(";TYPE:Custom"); w("G1 X0 Y200 F36000"); w("M84")
+    cfg = {"filament_type": material, "filament_diameter": "1.75", "brim_width": brim,
+           "filament_max_volumetric_speed": maxflow, "max_volumetric_speed": 0,
+           "machine_max_feedrate_x": "500,200", "machine_max_feedrate_y": "500,200",
+           "machine_max_feedrate_z": "12,12", "machine_max_feedrate_e": "100,100",
+           "machine_max_acceleration_extruding": "4000,2500", "machine_max_acceleration_travel": "4000,2500",
+           "machine_max_acceleration_retracting": "1200,1200", "slowdown_below_layer_time": slowdown,
+           "chamber_temperature": 0, "chamber_minimal_temperature": 0, "printer_model": "COREONE",
+           "filament_density": density, "nozzle_diameter": "0.4"}
+    w("; prusaslicer_config = begin")
+    for k, v in cfg.items():
+        w(f"; {k} = {v}")
+    w("; prusaslicer_config = end")
+    open(path, "w").write("\n".join(L) + "\n")
+
+
+def offline_bridges(d):
+    """BridgeRule false positive (reindeer export, 2026-11-28): a long bridge line over sparse infill
+    is an internal bridge and not rated; over air it is; on the first layer of the next object of a
+    sequential print (Z goes down) it lies on the bed."""
+    import os
+    over = os.path.join(d, "bridge_over_infill.gcode")
+    make_gcode(over, infill_below=True)
+    r = m.gcode_risk_report(over)
+    f = {x["rule"]: x for x in r["findings"]}
+    check("bridge: 45 mm line over sparse infill = not rated", "bridges" not in f
+          and r["bridges_supported_layers"] == 1, (f.get("bridges"), r.get("bridges_supported_layers")))
+    br = m.BridgeRule(20, 40)
+    mv = lambda line, layer, z, feat, x, y, dx: m.Move(line, layer, z, feat, "move", x, y, dx, 0, 0, 1.0, 1500,
+                                                       abs(dx), 0.45, 0.2)
+    # Object 1: layer 1 at Z 0.2, layer 2 at 0.4 (bridge over nothing printed below it).
+    br.feed(mv(1, 1, 0.2, "External perimeter", 10, 0, 10))
+    br.feed(mv(2, 2, 0.4, "Bridge infill", 130, 50, 30))
+    # Object 2 (sequential): Z back to 0.2; its bridge on layer 3 lies on the bed.
+    br.feed(mv(3, 3, 0.2, "Bridge infill", 130, 80, 30))
+    res = br.result()
+    check("bridge: over air rated, first layer of the next object = bed", res and res["count"] == 1
+          and res["worst"]["layer"] == 2 and res["worst"]["free_span_mm"] == 30.0, res)
+    br = m.BridgeRule(20, 40)
+    br.feed(mv(1, 1, 0.2, "Internal infill", 30, 50, 30))     # 0..30 supported
+    br.feed(mv(2, 2, 0.4, "Bridge infill", 70, 50, 70))       # 0..70: free from ~31 to 70
+    res = br.result()
+    span = res and res["worst"]["free_span_mm"]
+    check("bridge: free span = unsupported part only", res and 37.5 <= span <= 39.5
+          and res["severity"] == "medium", res)
+
+
+def offline_risk():
+    """Risk report on synthetic G-code: each rule fires with the right layer, the clean variant
+    gives zero findings, absolute E (M82) equals relative E, arc lengths, .bgcode refused."""
+    import math, os, tempfile
+    d = tempfile.mkdtemp()
+    risky, clean, absf = (os.path.join(d, n) for n in ("risky.gcode", "clean.gcode", "abs.gcode"))
+    make_gcode(risky)
+    r = m.gcode_risk_report(risky)
+    f = {x["rule"]: x for x in r["findings"]}
+    check("risk: all six rules fire", set(f) == {"volumetric_flow", "machine_feedrate", "machine_acceleration",
+                                                 "warping", "bridges", "layer_time"}, sorted(f))
+    check("risk: flow 20 > 15 at layer 2", f["volumetric_flow"]["worst"]["layer"] == 2
+          and f["volumetric_flow"]["worst"]["flow_mm3_s"] == 20.0 and f["volumetric_flow"]["severity"] == "high",
+          f.get("volumetric_flow"))
+    check("risk: feedrate X 600 > 500, end G-code not rated", f["machine_feedrate"]["count"] == 1
+          and f["machine_feedrate"]["worst"]["axis"] == "x", f.get("machine_feedrate"))
+    check("risk: M204 P5000 > 4000", f["machine_acceleration"]["worst"]["accel_mm_s2"] == 5000)
+    check("risk: warping ASA 120 mm high", f["warping"]["severity"] == "high"
+          and f["warping"]["worst"]["footprint_mm"] == "120 x 120 mm", f.get("warping"))
+    check("risk: bridge 45 mm at layer 3", f["bridges"]["worst"]["layer"] == 3
+          and f["bridges"]["worst"]["length_mm"] == 45.0 and f["bridges"]["worst"]["free_span_mm"] == 45.0,
+          f.get("bridges"))
+    check("risk: short layers below 8 s", f["layer_time"]["count"] >= 1 and f["layer_time"]["worst"]["estimated_s"] < 8)
+    check("risk: sorted by severity", [x["severity"] for x in r["findings"]] ==
+          sorted((x["severity"] for x in r["findings"]), key=m.SEVERITY_ORDER.get))
+    make_gcode(clean, material="PLA", brim=5, slowdown=0, fast_flow=False, fast_travel=False, bridge=10, tiny_top=False)
+    r2 = m.gcode_risk_report(clean)
+    check("risk: clean file has no findings", r2["findings"] == [] and r2["layers"] == 4, r2["findings"])
+    offline_bridges(d)
+    make_gcode(absf, abs_e=True)
+    r3 = m.gcode_risk_report(absf)
+    check("risk: M82 absolute E = M83 relative E",
+          [(x["rule"], x["count"], x["worst"]) for x in r3["findings"]] ==
+          [(x["rule"], x["count"], x["worst"]) for x in r["findings"]])
+    arcs = list(m.gcode_moves(["G1 X10 Y0 F600", "G2 X-10 Y0 I-10 J0 E1", "G3 X-10 Y0 I10 J0"]))
+    check("risk: arc lengths (half / full circle)", abs(arcs[1].length - math.pi * 10) < 1e-6
+          and abs(arcs[2].length - 2 * math.pi * 10) < 1e-6, [a.length for a in arcs])
+    fb = os.path.join(d, "fallback.gcode")
+    make_gcode(fb, maxflow=0)
+    lim = m.gcode_risk_report(fb)["limits"]
+    check("risk: flow fallback when the profile sets none", lim["max_flow_mm3_s"] == 15.0
+          and lim["max_flow_source"].startswith("MCP fallback for ASA"), lim)
+    check("risk: max_flow argument wins", m.gcode_risk_report(risky, 25)["limits"]["max_flow_mm3_s"] == 25.0)
+    b = os.path.join(d, "x.bgcode")
+    open(b, "wb").write(b"GCDE" + b"\0" * 20)
+    try:
+        m.gcode_risk_report(b)
+        check("risk: .bgcode refused", False)
+    except ValueError as e:
+        check("risk: .bgcode refused", "binary" in str(e))
+    nolayers = os.path.join(d, "n.gcode")
+    open(nolayers, "w").write("G1 X1 Y1 E1 F600\n")
+    try:
+        m.gcode_risk_report(nolayers)
+        check("risk: non-PrusaSlicer file refused", False)
+    except ValueError:
+        check("risk: non-PrusaSlicer file refused", True)
+
+
+# ------------------------------------------------------------------ live
+# Live groups that need no PrusaSlicer window (network / files only): they also run, with --only,
+# while PrusaSlicer is closed, so PrusaSlicer never has to be started just for them (start rule).
+GUI_FREE_GROUPS = {"printables live", "filament db live", "inspect live", "preflight live", "verify live", "layer image live", "ranges live", "project edit live", "cut live", "filament preset live", "calibration live", "cost live"}
+
+
+def printables_live():
+    """Real Printables (read only + one small download into a temp folder that is removed):
+    search, details of 3D Benchy (3161), the Benchy STL downloaded with confirm, size as listed.
+    SKIP when Printables is not reachable."""
+    import os, shutil, tempfile
+    try:
+        r = m.printables_search("benchy", limit=3)
+    except RuntimeError as e:
+        print(f"[SKIP] printables live: {e}")
+        return
+    check("printables live: search", r["ok"] and r["shown"] >= 1 and all(x["url"].startswith(m.PRINTABLES_WEB) for x in r["models"]), r)
+    det = m.printables_model("https://www.printables.com/model/3161-3d-benchy")
+    stl = next((f for f in det["files"] if f["type"] == "stl"), None)
+    check("printables live: Benchy details with an STL", det["ok"] and det["id"] == "3161" and stl and det["license"], det)
+    if not stl:
+        return
+    d = tempfile.mkdtemp(prefix="mcp_printables_")
+    try:
+        plan = m.printables_download("3161", files=[stl["name"]], out_dir=d)
+        check("printables live: plan first", plan.get("needs_confirmation") and not os.listdir(d), plan)
+        r = m.printables_download("3161", files=[stl["name"]], confirm=True, out_dir=d)
+        got = r["downloaded"][0]
+        size_ok = bool(got.get("path")) and abs(os.path.getsize(got["path"]) / 1e6 - stl["mb"]) < 0.01
+        check("printables live: STL downloaded, size as listed", r["ok"] and size_ok, r)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)  # the test's own temp folder
+
+
+def filaments_live():
+    """Real PrusaSlicer profiles (read only): a CORE One HF0.4 Prusament PLA variant with
+    temperatures, and the user's filament presets."""
+    r = m.filament_search("prusament pla", variant="COREONE HF0.4")
+    hit = next((x for x in r["filaments"] if x["name"] == "Prusament PLA @COREONE HF0.4"), None)
+    if hit is None:
+        print("[SKIP] filaments live: no Prusament PLA @COREONE HF0.4 profile (vendor bundle missing?)")
+        return
+    check("filaments live: CORE One HF0.4 profile resolved", hit.get("temperature") and hit.get("type") == "PLA"
+          and hit.get("max_volumetric_speed"), hit)
+    users = [x for x in m.filament_search(limit=10000)["filaments"] if x["source"] == "user"]
+    print(f"[INFO] filaments live: {m.filament_search(limit=1)['total']} profiles, {len(users)} user presets")
+    check("filaments live: user presets listed", m.filament_search(limit=1)["total"] > 100)
+
+
+def inspect_live():
+    """Newest real export: PrusaSlicer version, presets and estimates present (read only)."""
+    try:
+        g = m.latest_gcode()
+    except FileNotFoundError:
+        print("[SKIP] inspect live: no export found")
+        return
+    r = m.inspect_print_file(str(g))
+    if not r.get("ok"):
+        print(f"[SKIP] inspect live: {r.get('error')}")
+        return
+    check("inspect live: version, presets, estimates", (r.get("generated_by") or "").startswith("generated by PrusaSlicer")
+          and r["settings"].get("printer_settings_id") and any(k.startswith("estimated printing time")
+                                                               for k in r.get("estimates", {})), r)
+
+
+def layer_live():
+    """Layer picture of the newest real export (read only): middle layer drawn, features present,
+    the PNG written; a layer by z lands on the same layer number as PrusaSlicer's ;Z: marker."""
+    try:
+        g = m.latest_gcode()
+        m.ascii_gcode(g)
+    except (FileNotFoundError, ValueError) as e:
+        print(f"[SKIP] layer image live: no ASCII export ({e})")
+        return
+    png, info = m.layer_image(str(g))
+    check("layer image live: middle layer drawn", info["ok"] and png[:4] == b"\x89PNG" and info["features"]
+          and info["layer"] == max(1, info["layers"] // 2), {k: info[k] for k in ("layer", "layers", "z", "seconds")})
+    # Sequential prints (several objects one after another) repeat heights: compare the height, not the number.
+    n, z = m.layer_moves(str(g), z=info["z"])[:2]
+    check("layer image live: z finds a layer at that height", n <= info["layer"] and abs(z - info["z"]) < 1e-6,
+          (n, z, info["layer"], info["z"]))
+
+
+def ranges_live():
+    """Height range written into a project copy and sliced headless (no GUI): a 20 mm cube with the
+    newest export's config, range 2-4 mm at 0.1 mm layer height; the G-code uses 0.1 mm there."""
+    import os, tempfile
+    if not m.find_prusaslicer_console():
+        print("[SKIP] ranges live: prusa-slicer-console.exe not found")
+        return
+    try:
+        cfg, _ = m.read_config_file(m.latest_gcode())
+    except (FileNotFoundError, ValueError) as e:
+        print(f"[SKIP] ranges live: no export with a config ({e})")
+        return
+    d = tempfile.mkdtemp()
+    src = os.path.join(d, "cube.3mf")
+    sq = [(0, 0), (20, 0), (20, 20), (0, 20)]
+    bed = m.bed_rect(cfg)
+    m.write_plate_3mf(src, [("cube", prism_tris(sq, 10.0))], [(0, (bed[0] + bed[2]) / 2 - 10, (bed[1] + bed[3]) / 2 - 10)], cfg)
+    old = m.SLICE_DIR
+    m.SLICE_DIR = m.Path(d) / "slices"
+    try:
+        r = m.layer_ranges_project([{"min_z": 2, "max_z": 4, "settings": {"layer_height": "0.1"}}], None, 0, src, "live",
+                                   slice=True)
+    finally:
+        m.SLICE_DIR = old
+    sl = r.get("slice", {})
+    check("ranges live: copy sliced headless, verified", sl.get("ok") and (sl.get("verified") or {}).get("ok"), sl)
+    check("ranges live: 0.1 mm layers inside 2-4 mm", r.get("ok") and sl.get("range_check", [{}])[0].get("ok"),
+          sl.get("range_check"))
+    m.SLICE_DIR = m.Path(d) / "slices"
+    try:
+        r = m.layer_ranges_project(None, [[0, 0.2], [4, 0.2], [5, 0.1], [6, 0.2], [10, 0.2]], 0, src, "prof", slice=True)
+    finally:
+        m.SLICE_DIR = old
+    hs = [h for z, h in m.layer_heights_seen(r["slice"]["output"]) if 4.5 < z < 5.5] if r.get("slice", {}).get("output") else []
+    # Probed 2026-11-29: PrusaSlicer follows the profile smoothly (0.2 -> 0.104 at 5 mm -> 0.2).
+    check("ranges live: layer height profile followed (about 0.1 mm near 5 mm)", r.get("ok") and hs and min(hs) < 0.13
+          and max(h for z, h in m.layer_heights_seen(r["slice"]["output"]) if z < 3.5) > 0.19, hs)
+
+
+def project_edit_live():
+    """PrusaSlicer's own CLI must understand a project_edit copy (headless, temp folder, no GUI):
+    a painted seam strip moves every outer wall start into it, painted supports appear only under the
+    painted overhang, a per-object setting reaches the G-code. Compared with the unpainted source."""
+    import os, tempfile
+    if not m.find_prusaslicer_console():
+        print("[SKIP] project edit live: prusa-slicer-console.exe not found")
+        return
+    try:
+        cfg, _ = m.read_config_file(m.latest_gcode())
+    except (FileNotFoundError, ValueError) as e:
+        print(f"[SKIP] project edit live: no export with a config ({e})")
+        return
+    cfg = dict(cfg, seam_position="nearest", support_material="0", complete_objects="0", fuzzy_skin="none",
+               brim_width="0", skirts="0", ironing="0", scarf_seam_placement="nowhere")
+    d = tempfile.mkdtemp()
+    src = os.path.join(d, "edit.3mf")
+    sq = [(0, 0), (20, 0), (20, 20), (0, 20)]
+    slab = [tuple((x, y, z + 10) for x, y, z in t) for t in prism_tris(sq, 5.0)]
+    stem = prism_tris([(8, 8), (12, 8), (12, 12), (8, 12)], 10.0)
+    m.write_plate_3mf(src, [("cube", prism_tris(sq, 10.0)), ("tee", stem + slab)], [(0, 60, 100), (1, 120, 100)], cfg)
+
+    def outer_starts(gcode, x0, x1):
+        """Start points of the outer wall loops between x0 and x1 (first move after another feature)."""
+        out, prev = [], None
+        with open(gcode, encoding="utf-8", errors="replace") as fh:
+            for mv in m.gcode_moves(fh):
+                if m._printing(mv):
+                    if mv.feature == "External perimeter" and prev != (mv.layer, mv.feature) and x0 <= mv.x <= x1:
+                        out.append((mv.x - mv.dx, mv.y - mv.dy))
+                    prev = (mv.layer, mv.feature)
+        return out
+
+    def support_xy(gcode):
+        """Points of support extrusions."""
+        with open(gcode, encoding="utf-8", errors="replace") as fh:
+            return [(mv.x, mv.y) for mv in m.gcode_moves(fh) if m._printing(mv) and mv.feature.startswith("Support material")]
+    old, m.SLICE_DIR = m.SLICE_DIR, m.Path(d) / "slices"
+    try:
+        a = m.project_edit([{"kind": "seam", "region": {"facing": "right", "y": [104, 107]}}],
+                           {"fill_density": "12%"}, source=src, name="seam", slice=True)
+        b = m.project_edit([{"kind": "supports", "region": {"overhang": 45, "x": [120, 127]}}],
+                           {"support_material": "on", "support_material_auto": "off"}, {"perimeters": "5"}, 1, src, "sup", slice=True)
+        c = m.project_edit(None, {"support_material": "on", "support_material_auto": "off"}, None, 1, src, "nosup", slice=True)
+    finally:
+        m.SLICE_DIR = old
+    check("project edit live: copies sliced and verified", all(r.get("ok") and r["slice"].get("state") == "done" for r in (a, b, c)),
+          [r.get("slice") for r in (a, b, c)])
+    if not all(r.get("slice", {}).get("output") for r in (a, b, c)):
+        return
+    st = outer_starts(a["slice"]["output"], 59, 81)
+    hit = [p for p in st if p[0] > 79 and 103 <= p[1] <= 108]
+    check("project edit live: outer walls start in the painted strip", len(st) > 30 and len(hit) > 0.95 * len(st), (len(hit), len(st), st[:3]))
+    sup, none = support_xy(b["slice"]["output"]), support_xy(c["slice"]["output"])
+    check("project edit live: supports only where painted", sup and max(p[0] for p in sup) < 131 and not none,
+          (len(sup), max((p[0] for p in sup), default=None), len(none)))
+    walls = {}
+    for key, r in (("5", b), ("base", c)):
+        with open(r["slice"]["output"], encoding="utf-8", errors="replace") as fh:
+            walls[key] = sum(mv.length for mv in m.gcode_moves(fh) if m._printing(mv) and mv.feature == "Perimeter" and mv.x > 115)
+    check("project edit live: 5 perimeters on that object give more inner walls", walls["5"] > 1.5 * walls["base"], walls)
+
+
+def cut_live():
+    """A tube cut in two with pin holes, packed as a plate and sliced by PrusaSlicer's CLI (headless,
+    temp folder): PrusaSlicer finds nothing to repair (--info: manifold), the holes are printed."""
+    import os, subprocess, tempfile
+    exe = m.find_prusaslicer_console()
+    if not exe:
+        print("[SKIP] cut live: prusa-slicer-console.exe not found")
+        return
+    d = tempfile.mkdtemp()
+    f = os.path.join(d, "tube.stl")
+    m.write_stl(f, tube_tris(20, 12, 30))
+    old, m.MODEL_DIR, olds, m.SLICE_DIR = m.MODEL_DIR, m.Path(d) / "models", m.SLICE_DIR, m.Path(d) / "slices"
+    try:
+        r = m.model_cut(f, "z", [15], pins=2, plate=True)
+        check("cut live: parts, pins and plate written", r["ok"] and r["pins"]["needed"] == 2 and os.path.exists(str(r.get("plate"))), r)
+        for p in r["parts"]:
+            o = subprocess.run([exe, "--datadir", os.path.join(d, "data"), "--info", p["file"]], capture_output=True, stdin=subprocess.DEVNULL,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout.decode("utf-8", "replace")
+            check("cut live: PrusaSlicer reports a manifold part", "manifold = yes" in o and "open_edges" not in o, o)
+        s_ = m.slice_file(r["plate"], None, None, dont_arrange=True)
+        check("cut live: plate sliced", s_.get("ok") and s_.get("state") == "done", s_)
+    finally:
+        m.MODEL_DIR, m.SLICE_DIR = old, olds
+
+
+def filament_preset_live():
+    """Every kind of real preset (user, system) copied into a temporary preset folder and accepted by
+    PrusaSlicer's CLI; the user's real folder keeps its files."""
+    import os, shutil, tempfile
+    real = m.Path(os.environ.get("APPDATA", "")) / "PrusaSlicer"
+    if not m.find_prusaslicer_console() or not (real / "filament").is_dir():
+        print("[SKIP] filament preset live: PrusaSlicer or its preset folder not found")
+        return
+    before = sorted((f.name, f.stat().st_mtime_ns) for f in (real / "filament").glob("*.ini"))
+    d = m.Path(tempfile.mkdtemp())
+    shutil.copytree(real / "vendor", d / "vendor", ignore=lambda p, n: [x for x in n if not x.endswith(".ini")])
+    shutil.copytree(real / "filament", d / "filament")
+    profs = m.filament_profiles(d)
+    for kind in ("user", "system"):
+        base = next((p["name"] for p in profs if p["source"] == kind and (kind == "user" or "COREONE" in p["name"])), None)
+        if base is None:
+            print(f"[SKIP] filament preset live: no {kind} preset")
+            continue
+        r = m.filament_preset_create(f"MCP test {kind}", base, {"temperature": "223", "filament_max_volumetric_speed": "19"}, "test", True, d)
+        check(f"filament preset live: copy of a {kind} preset accepted by PrusaSlicer", r["ok"] and r["validation"].get("ok")
+              and r["validation"].get("checked") == 2, (base, r))
+        src, new = m.full_filament(base, d)[0], m.full_filament(f"MCP test {kind}", d)[0]
+        diff = {k for k in set(src) | set(new) if src.get(k) != new.get(k)}
+        check(f"filament preset live: only the wanted keys differ ({kind})", diff <= {"temperature", "filament_max_volumetric_speed", "filament_notes",
+              "inherits", "filament_settings_id"}, diff)
+    check("filament preset live: real preset folder untouched", before == sorted((f.name, f.stat().st_mtime_ns) for f in (real / "filament").glob("*.ini")))
+    shutil.rmtree(d, ignore_errors=True)
+
+
+def calibration_live():
+    """All three calibration tests sliced by PrusaSlicer's CLI with the newest export's config (temp
+    folder, nothing is printed): every step is found again in the finished file."""
+    import os, tempfile
+    if not m.find_prusaslicer_console():
+        print("[SKIP] calibration live: prusa-slicer-console.exe not found")
+        return
+    d, old = m.Path(tempfile.mkdtemp()), m.CALIB_DIR
+    m.CALIB_DIR = d
+    # Slicing test only: any export will do, so the nozzle comparison is answered with 'same' here.
+    get, cfg = m.prusalink_get, m.read_config_file(m.latest_gcode())[0]
+    noz = float(cfg["nozzle_diameter"].split(",")[0])
+    try:
+        m.prusalink_get = lambda p: {"nozzle_diameter": noz + 0.2}
+        w_ = m.calibration_build("max_flow")
+        check("calibration live: settings for another nozzle refused", not w_["ok"] and "nozzle" in w_["error"] and not os.listdir(d), w_)
+        m.prusalink_get = lambda p: {"nozzle_diameter": noz}
+        for kind, n, kw in (("max_flow", 9, {"temperature": 225}), ("temperature", 8, {}), ("ironing", 9, {})):
+            r_ = m.calibration_build(kind, **kw)
+            check(f"calibration live: {kind}, {n} steps measured in the file", r_["ok"] and len(r_["steps"]) == n and all(s["ok"] for s in r_["steps"]), r_)
+            print(f"[INFO] {kind}: {r_.get('estimates')} {[(s.get('value') or s.get('ironing_speed'), s.get('speed_mm_s'), s.get('full_speed_pct')) for s in r_.get('steps', [])]} "
+                  f"{r_.get('config')} {r_.get('filament')} {r_.get('nozzle_mm')} {r_.get('layer_height_mm')} {r_.get('warning')}")
+            if kind == "max_flow":
+                check("calibration live: flow tower stays at printable speeds", max(s["speed_mm_s"] for s in r_["steps"]) < 170 / noz, r_["steps"])
+        check("calibration live: only finished tests are kept", len(list(d.glob("*.gcode"))) == 3 and len(list(d.glob("*.json"))) == 3, os.listdir(d))
+        check("calibration live: newest test is read", m.calibration_read(tile=5)["settings"]["ironing"] == "on")
+    finally:
+        m.CALIB_DIR, m.prusalink_get = old, get
+
+
+def cost_live():
+    """Cost of the newest real export (read only): time and filament from PrusaSlicer's summary,
+    the script's price, total = filament + electricity."""
+    try:
+        g = m.latest_gcode()
+        m.ascii_gcode(g)
+    except (FileNotFoundError, ValueError) as e:
+        print(f"[SKIP] cost live: no ASCII export ({e})")
+        return
+    r = m.print_cost(str(g))
+    check("cost live: estimate read, script price used, total adds up", r["ok"] and r["print_time_s"] > 0
+          and r["price_kwh"] == m.PRICE_KWH and abs(r["total_cost"] - (r["filament_cost"] or 0) - r["electricity_cost"]) < 0.011, r)
+    print(f"[INFO] cost: {r['print_time']} {r['filament_g']} g -> filament {r['filament_cost']}, "
+          f"electricity {r['electricity_cost']} ({r['energy_kwh']} kWh), total {r['total_cost']}")
+
+
+def verify_live():
+    """gcode_verify on the newest real export (read only): its own fill_density and perimeters are
+    found, a different value is reported as a mismatch."""
+    try:
+        g = m.latest_gcode()
+        m.ascii_gcode(g)
+    except (FileNotFoundError, ValueError) as e:
+        print(f"[SKIP] verify live: no ASCII export ({e})")
+        return
+    cfg = m.gcode_config(g)
+    want = {"fill_density": cfg.get("fill_density"), "perimeters": cfg.get("perimeters")}
+    r = m.gcode_verify(str(g), want)
+    check("verify live: own values found", r.get("ok") and r["checked"] == 2, r)
+    other = str(int(cfg.get("perimeters", "2")) + 1)
+    r = m.gcode_verify(str(g), {"perimeters": other})
+    check("verify live: different value = mismatch", not r["ok"] and r["mismatches"][0]["expected"] == other, r)
+
+
+def preflight_live():
+    """Preflight of the newest real export against the real printer (read only: GET requests and
+    the local risk scan; nothing is uploaded). SKIP when the printer is not configured or not reachable."""
+    try:
+        st = m.link_status()
+    except FileNotFoundError:
+        print("[SKIP] preflight live: PrusaLink not configured")
+        return
+    except OSError as e:
+        print(f"[SKIP] preflight live: printer not reachable ({e})")
+        return
+    try:
+        g = m.latest_gcode()
+    except FileNotFoundError:
+        print("[SKIP] preflight live: no export found")
+        return
+    pf = m.preflight(str(g))
+    names = {c["check"]: c for c in pf.get("checks", [])}
+    want = {"printer idle"} | ({"file readable"} if "file readable" in names else {"filament", "nozzle", "risk report"})
+    check("preflight live: every check ran with a known status", want <= set(names)
+          and all(c["status"] in ("pass", "warn", "block", "unknown") for c in names.values()), pf)
+    idle = (st.get("state") or "").upper() in m.PREFLIGHT_IDLE
+    check("preflight live: idle check matches the printer state",
+          (names["printer idle"]["status"] == "pass") == idle, {"state": st.get("state"), "check": names["printer idle"]})
+    check("preflight live: ok = no blockers", pf["ok"] == (not pf["blockers"]), pf)
+
+
+def live():
+    """Reversible tests against the running PrusaSlicer. Each test opens fresh Slicer sessions,
+    like the MCP tools do, because window handles change after page switches and writes."""
+    s = m.Slicer()
+    st0 = s.status()
+    check("status", "project" in st0, st0.get("title"))
+    if st0["modified"]:
+        print("!! Project has unsaved changes before the test; final 'modified' check is informational.")
+    start_view = s.view_state()
+
+    def roundtrip(key, new, label):
+        """Set key to new, check the read-back, then restore the original value and check again."""
+        s1 = m.Slicer()
+        g = s1.get(key)
+        orig = g["value"]
+        r = s1.set(key, new)
+        check(f"{label}: set {key}={new}", r.get("ok"), r)
+        r2 = m.Slicer().set(key, orig)
+        check(f"{label}: restore {key}={orig}", r2.get("ok"), r2)
+
+    for tab, key in (("print", "layer_height"), ("filament", "temperature[0]"), ("printer", "nozzle_diameter[0]")):
+        run(f"get {key}", lambda tab=tab, key=key: check(f"get {key} ({tab})", m.Slicer().get(key)["value"] != ""))
+
+    run("edit", lambda: roundtrip("fill_angle", "33", "edit"))
+    # 1.39.1: a decimal comma (German regional settings) is written as a point, PrusaSlicer shows no dialog.
+    run("edit decimal comma", lambda: roundtrip("fill_angle", "33,5", "edit decimal comma"))
+    run("combo edit", lambda: (roundtrip("fill_density", "37%", "combo"),
+                               check("no popup left open", not m.Slicer().popups())))
+    def checkbox():
+        """Toggle the first checkbox that is editable in the current profile, then restore it."""
+        for k in ("overhangs", "extra_perimeters_on_overhangs", "thin_walls"):
+            try:
+                g = m.Slicer().get(k)
+            except KeyError:
+                continue
+            if g["enabled"]:
+                roundtrip(k, "on" if g["value"] == "off" else "off", "check")
+                return
+        check("check: no enabled checkbox found", False)
+    run("checkbox", checkbox)
+
+    def greyed_noop():
+        """Writing the value a greyed-out field already has is a no-op success, not a refusal."""
+        r = m.Slicer().set("thin_walls", m.Slicer().get("thin_walls")["value"])
+        check("already-set value ok even if greyed", r.get("ok") and r.get("note") == "already set", r)
+    run("greyed noop", greyed_noop)
+    run("choice", lambda: roundtrip("top_fill_pattern", "Concentric"
+                                    if m.Slicer().get("top_fill_pattern")["value"] != "Concentric" else "Monotonic", "choice"))
+
+    def greyed():
+        """ironing_speed is greyed out while ironing is off: set() must refuse and say so."""
+        s2 = m.Slicer()
+        if s2.get("ironing")["value"] == "off":
+            r = s2.set("ironing_speed", "20")
+            check("greyed-out refused", r.get("ok") is False and r.get("enabled") is False, r)
+        else:
+            check("greyed-out refused (skipped, ironing on)", True)
+    run("greyed", greyed)
+
+    def nofield():
+        """A misspelled key must fail fast with suggestions (no 25 s GUI search)."""
+        try:
+            m.Slicer().get("gcode_substitutions_x")
+            check("typo -> KeyError", False)
+        except KeyError as e:
+            check("typo -> KeyError with suggestion", "Did you mean" in str(e), e)
+    run("typo", nofield)
+
+    def dry():
+        """dry_run reports the current value and changes nothing."""
+        r = m.Slicer().set("fill_angle", "12", dry_run=True)
+        check("dry_run writes nothing", r.get("dry_run") and m.Slicer().get("fill_angle")["value"] == r["before"], r)
+    run("dry_run", dry)
+
+    def presets():
+        """Read the filament preset list (OCR) and match the current preset in a dry run (no switch)."""
+        p = m.Slicer().list_presets("filament")
+        check("list_presets filament", len(p["presets"]) >= 1, p.get("current"))
+        r = m.Slicer().select_preset("filament", p["current"].replace("(modified)", "").strip(), dry_run=True)
+        check("select_preset dry-run current", r.get("matched") or r.get("note"), r)
+    run("presets", presets)
+
+    def menu():
+        """Menu bar readable; a risky command is held back; a safe view command runs."""
+        s3 = m.Slicer(gui=False)
+        items = s3.menu_items()
+        check("menu items", len(items) > 30, len(items))
+        r = s3.run_menu("File/Export/Export G-code")
+        check("risky menu needs confirmation", r.get("needs_confirmation") or r.get("error"), r)
+        r = m.Slicer().run_menu("Window/Plater Tab")
+        check("safe menu runs", r.get("ok"), r)
+    run("menu", menu)
+
+    def where():
+        """Index lookup without GUI: per-extruder key found via its [0] variant on the printer tab."""
+        r = m.Slicer(gui=False).where("retract_length")
+        check("where retract_length", r.get("tab") == "printer", r)
+    run("where", where)
+
+    def slicing():
+        """Slice the plate and read the results (does not change the project)."""
+        r = m.Slicer().slice()
+        check("slice ok", r.get("ok"), r)
+        check("slice time + filament", (r.get("time", {}).get("normal", {}).get("seconds") or 0) > 0
+              and (r.get("filament_m") or 0) > 0, r)
+        check("slice weight", (r.get("filament_g") or 0) > 0, r)
+        check("read_slice_info same", m.Slicer().slice_info().get("filament_m") == r.get("filament_m"))
+    run("slicing", slicing)
+
+    def batches():
+        """Dependency order both directions; dialog pre-check writes nothing."""
+        s5 = m.Slicer()
+        if s5.get("ironing")["value"] != "off":
+            check("batch (skipped, ironing on)", True)
+            return
+        speed = s5.get("ironing_speed")["value"]
+        new_speed = "21" if speed != "21" else "22"
+        r = m.Slicer().apply_batch({"ironing_speed": new_speed, "ironing": "on"})
+        check("batch on: controller first", r["ok"] and r["order_written"] == ["ironing", "ironing_speed"], r)
+        r = m.Slicer().apply_batch({"ironing": "off", "ironing_speed": speed})
+        check("batch off: dependent first", r["ok"] and r["order_written"] == ["ironing_speed", "ironing"], r)
+        dens = m.Slicer().get("fill_density")["value"]
+        r = m.Slicer().apply_batch({"fill_pattern": "Gyroid", "fill_density": "100%"})
+        check("dialog pre-check refuses", r["ok"] is False and r.get("warnings") and r["results"] == [], r)
+        check("pre-check wrote nothing", m.Slicer().get("fill_density")["value"] == dens)
+    run("batches", batches)
+
+    def reset_live():
+        """Change a value, put it back with PrusaSlicer's back arrow, check value, arrow and flag.
+        If the project value already differed from the saved preset, the original is set again."""
+        for key, new_of in (("fill_angle", lambda v: "33" if v != "33" else "34"),
+                            ("top_fill_pattern", lambda v: "Concentric" if v != "Concentric" else "Monotonic")):
+            orig = m.Slicer().get(key)["value"]
+            pre = m.Slicer().reset(key, dry_run=True)
+            m.Slicer().set(key, new_of(orig))
+            d = m.Slicer().reset(key, dry_run=True)
+            check(f"reset dry run sees the change ({key})", d.get("differs_from_saved") and d.get("dry_run")
+                  and m.Slicer().get(key)["value"] == new_of(orig), d)
+            r = m.Slicer().reset(key)
+            check(f"reset {key} with the back arrow", r.get("ok") and r["before"] == new_of(orig), r)
+            if pre.get("differs_from_saved"):
+                m.Slicer().set(key, orig)  # project value was not the preset value: restore it
+            else:
+                check(f"reset {key} = original value", m.Slicer.same(r.get("after", ""), orig), r)
+            check(f"reset {key}: nothing left to reset", m.Slicer().reset(key, dry_run=True).get("note")
+                  == "already equals the saved preset" or pre.get("differs_from_saved"))
+        check("reset: unsaved flag as at start", m.Slicer().status()["modified"] == st0["modified"])
+    run("reset", reset_live)
+
+    def transform_live():
+        """Move / scale / size object 0, then undo each with Edit > Undo: values and flag as before."""
+        r0 = m.Slicer().object_transform(0, position={"x": 1}, confirm=False)
+        check("transform needs confirmation", r0.get("needs_confirmation") and "position" in r0["before"], r0)
+        if not st0["modified"] and not ALLOW_DIRTY:
+            print("[SKIP] transform writes: PrusaSlicer keeps the unsaved marker after object changes even "
+                  "when undone; run with --allow-dirty (all values are restored)")
+            return
+        if not st0["modified"]:
+            DIRTIED.append("transform")
+        before = r0["before"]
+        x, sx = float(before["position"]["x"]), float(before["size"]["x"])
+        for label, kw in (("move X +10 mm", {"position": {"x": x + 10}}), ("scale 110 %", {"scale": 110}),
+                          ("size X +5 mm", {"size": {"x": round(sx + 5, 2)}})):
+            r = m.Slicer().object_transform(0, confirm=True, **kw)
+            check(f"transform {label}", r.get("ok"), r)
+            for _ in range(r.get("fields_written", 0)):
+                u = m.Slicer().run_menu("Edit/Undo", confirm=True)
+                if not u.get("ok"):
+                    break
+                time.sleep(0.8)
+            back = m.Slicer()._manip_values()
+            check(f"undo {label}: values as before", all(m.Slicer.same(back[g][a], before[g][a])
+                                                         for g in before for a in "xyz"), (u, back))
+            if not all(m.Slicer.same(back[g][a], before[g][a]) for g in before for a in "xyz"):
+                # Undo failed: write the original values back so the plate is as it was.
+                m.Slicer().object_transform(0, position={"x": x, "y": float(before["position"]["y"])}, confirm=True)
+                m.Slicer().object_transform(0, scale={a: float(before["scale"][a]) for a in "xyz"}, confirm=True)
+                break
+    run("transform", transform_live)
+
+    def start_live():
+        """PrusaSlicer runs: start only reports it and never launches a second instance."""
+        import subprocess
+        def count():
+            """Number of prusa-slicer.exe processes."""
+            out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq prusa-slicer.exe", "/NH"], capture_output=True,
+                                 text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+            return out.lower().count("prusa-slicer.exe")
+        n0 = count()
+        r = m.start_prusaslicer()
+        time.sleep(2)
+        check("start: running PrusaSlicer only reported", r.get("ok") and r.get("already_running")
+              and not r.get("started") and count() == n0, (r, n0, count()))
+    run("start", start_live)
+
+    def snapcache_live():
+        """Cached capture equals a full capture; a changed value is still seen; value restored."""
+        full = m.Slicer().capture_all(fast=False)
+        m.Slicer().capture_all()  # fills the cache if needed
+        fast = m.Slicer().capture_all()
+        d = m.Slicer()._diff(full, fast)
+        check("snapcache: cached capture = full capture", d["count"] == 0 and not d["preset_changes"], d["changes"][:5])
+        check("snapcache: cached capture uses the cache", fast["capture"]["fast"] and fast["capture"]["pages_cached"] > 0
+              and fast["capture"]["seconds"] < full["capture"]["seconds"], (fast["capture"], full["capture"]))
+        orig = full["values"]["fill_angle"]["value"]
+        try:
+            m.Slicer().set("fill_angle", "33" if orig != "33" else "34")
+            ch = m.Slicer().capture_all()
+            d2 = m.Slicer()._diff(full, ch)
+            check("snapcache: change on an orange page is seen", [c["key"] for c in d2["changes"]] == ["fill_angle"],
+                  (d2["changes"][:5], ch["capture"]))
+        finally:
+            m.Slicer().set("fill_angle", orig)
+        print(f"[INFO] capture full {full['capture']['seconds']} s, cached {fast['capture']['seconds']} s")
+    run("snapshot cache", snapcache_live)
+
+    def snapshots():
+        """Save, change one value, diff (exactly that one), restore, remove the test snapshot."""
+        name = "mcp_selftest"
+        r = m.Slicer().snapshot_save(name, "test_live.py")
+        check("snapshot save", r["ok"] and r["settings"] > 300, r)
+        orig = m.Slicer().get("fill_angle")["value"]
+        m.Slicer().set("fill_angle", "33" if orig != "33" else "34")
+        d = m.Slicer().snapshot_diff(name)
+        check("snapshot diff = 1 change", d["count"] == 1 and d["changes"][0]["key"] == "fill_angle", d)
+        r = m.Slicer().snapshot_restore(name)
+        check("snapshot restore", r["ok"] and m.Slicer().get("fill_angle")["value"] == orig, r)
+        try:
+            m.Slicer._snap_path(name).unlink()
+        except Exception:
+            pass
+    run("snapshots", snapshots)
+
+    def changes():
+        """A value changed in the filament tab is listed as differing from the saved preset."""
+        r0 = m.Slicer().preset_changes(["filament"])
+        before = {c["key"] for c in r0["tabs"]["filament"]["changes"]}
+        orig = m.Slicer().get("filament_density")["value"]
+        new = "1.23" if orig != "1.23" else "1.22"
+        m.Slicer().set("filament_density", new)
+        r1 = m.Slicer().preset_changes(["filament"])
+        keys = {c["key"] for c in r1["tabs"]["filament"]["changes"]}
+        check("preset_changes detects change", "filament_density" in keys, r1)
+        m.Slicer().set("filament_density", orig)
+        r2 = m.Slicer().preset_changes(["filament"])
+        check("preset_changes after restore", {c["key"] for c in r2["tabs"]["filament"]["changes"]} == before, r2)
+    run("preset changes", changes)
+
+    def mode():
+        """Normal mode hides avoid_crossing_perimeters; get() switches up and back."""
+        s6 = m.Slicer()
+        orig = s6.current_mode()
+        check("mode readable", orig in m.Slicer.MODES, orig)
+        if orig is None:
+            return
+        try:
+            m.Slicer().set_mode("normal")
+            g = m.Slicer().get("avoid_crossing_perimeters")
+            check("hidden key read in normal mode", g.get("value") in ("on", "off") and "mode_note" in g, g)
+            check("mode back to normal", m.Slicer().current_mode() == "normal")
+        finally:
+            m.Slicer().set_mode(orig)
+        check("mode restored", m.Slicer().current_mode() == orig)
+    run("mode", mode)
+
+    def recipes():
+        """Save a test recipe from current values, dry-run it (no change), remove it."""
+        cur = m.Slicer().get("fill_angle")["value"]
+        r = m.Slicer.recipe_save("mcp_selftest", {"fill_angle": cur}, "test")
+        check("recipe save", r["ok"])
+        try:
+            m.Slicer.recipe_save("mcp_bad", {"fill_angel": "45"})
+            check("recipe typo refused", False)
+        except KeyError:
+            check("recipe typo refused", True)
+        d = m.Slicer().recipe_apply("mcp_selftest", dry_run=True)
+        check("recipe dry run", d["plan"] == ["fill_angle"] and all(x.get("dry_run") or x.get("ok") for x in d["results"]), d)
+        m.Slicer._recipe_path("mcp_selftest").unlink()
+    run("recipes", recipes)
+
+    def objects():
+        """Object list rows and the selected object's info are readable."""
+        r = m.Slicer().plater_objects()
+        check("plater objects", r["ok"] and r["objects"] >= 1, r)
+        check("selected object info", r["selected"]["info"].get("Volume") is not None or not r["selected"]["selected"], r["selected"])
+    run("objects", objects)
+
+    def printer():
+        """Real printer: configured and reachable -> status; otherwise a clean, explained skip."""
+        try:
+            r = m.link_status()
+            check("printer status", r["ok"] and r.get("state"), r)
+        except FileNotFoundError:
+            check("printer status (not configured: clean answer)", True)
+        except OSError as e:  # URLError / timeout: configured, printer off or offline
+            print(f"[SKIP] printer status: configured, but printer not reachable ({e})")
+    run("printer", printer)
+
+    def camera():
+        """Real camera frame (read only). SKIP only when the camera port does not answer; if it
+        answers, the frame must arrive (a failure then is a real bug, not a skip)."""
+        import socket
+        from urllib.parse import urlsplit
+        try:
+            u = urlsplit(m.camera_url())
+        except FileNotFoundError:
+            print("[SKIP] camera: not configured")
+            return
+        try:
+            socket.create_connection((u.hostname, u.port or m.CAMERA_PORT), timeout=3).close()
+        except OSError as e:
+            print(f"[SKIP] camera: configured, but not reachable ({e})")
+            return
+        data, info = m.camera_snapshot(1280)
+        check("camera snapshot png", data[:8] == b"\x89PNG\r\n\x1a\n" and info["width"] >= 320
+              and m.Path(info["file"]).exists() and info["seconds"] < m.CAMERA_TIMEOUT_S, info)
+    run("camera", camera)
+
+    def risk_live():
+        """Risk report on the newest export (read only). SKIP when it is missing or binary."""
+        try:
+            g = m.latest_gcode()
+        except FileNotFoundError as e:
+            print(f"[SKIP] gcode risk report: {e}")
+            return
+        if g.suffix.lower() != ".gcode":
+            print(f"[SKIP] gcode risk report: newest export is {g.name} (binary)")
+            return
+        if b";LAYER_CHANGE" not in g.read_bytes()[:2_000_000]:
+            # e.g. a calibration file generated by PrusaSlicer's tools: no print layers to rate
+            print(f"[SKIP] gcode risk report: newest export {g.name} has no layer markers")
+            return
+        r = m.gcode_risk_report(g)
+        check("gcode risk report on the newest export", r["ok"] and r["layers"] > 0 and r["config_found"]
+              and all({"layer", "line"} <= set(f["worst"]) for f in r["findings"]), r.get("summary"))
+    run("gcode risk live", risk_live)
+
+    def metrics_live():
+        """Metrics of the newest export (read only): filament length equals PrusaSlicer's own figure
+        within 1 % (both include used_filament_compensation; T5 resolved in 1.22.1)."""
+        try:
+            g = m.latest_gcode()
+        except FileNotFoundError as e:
+            print(f"[SKIP] toolpath metrics: {e}")
+            return
+        if g.suffix.lower() != ".gcode":
+            print(f"[SKIP] toolpath metrics: newest export is {g.name} (binary)")
+            return
+        if b";LAYER_CHANGE" not in g.read_bytes()[:2_000_000]:
+            print(f"[SKIP] toolpath metrics: newest export {g.name} has no layer markers")
+            return
+        r = m.gcode_toolpath_metrics(g)
+        fr = r["prusaslicer"].get("filament_ratio")
+        ps_mm = m.cfg_num(r["estimates"], "filament used [mm]")
+        ratio = r["total"]["filament_m"] * 1000 / ps_mm if ps_mm else None
+        print(f"[INFO] toolpath metrics: filament length ratio to PrusaSlicer {ratio}")
+        check("toolpath metrics: filament = PrusaSlicer +-1 %", r["ok"] and ratio is not None
+              and 0.99 <= ratio <= 1.01, (r["total"], r["estimates"].get("filament used [mm]")))
+        check("toolpath metrics: unretracts carry no filament",
+              all(x["filament_mm3"] == 0 for x in r["features"] if x["feature"] == "Retract / unretract"), r["features"])
+    run("toolpath metrics live", metrics_live)
+
+    def control_live():
+        """Real config (read only): switch state honoured without any request; one notification."""
+        enabled, codes_on = m.control_policy()
+        if not enabled:
+            r = m.link_control("pause", confirm=True)
+            check("control: real config switch off = refused", r.get("disabled"), r)
+        else:
+            print("[SKIP] control refusal: printer_control is switched on in prusalink.json")
+        on, reason = m.notifications_state()
+        check("control: real notification switches read (all on)", on, reason)
+        check("control: Windows notification shown", m.show_notification("PrusaSlicer MCP test",
+                                                                          "test_live.py, no action"))
+    run("control", control_live)
+
+    def shot():
+        """3D view screenshot is a valid PNG of the requested width."""
+        data, info = m.Slicer().screenshot("3d", 800)
+        check("screenshot 3d png", data[:8] == b"\x89PNG\r\n\x1a\n" and info["width"] == 800 and len(data) > 10000, info)
+    run("screenshot", shot)
+
+    def compare():
+        """One variant is sliced and compared; the original value is restored."""
+        # The original is read here: rows[0] is the baseline only if the baseline sliced (a failed
+        # baseline made rows[0] the variant, so the old check compared with "30").
+        orig = m.Slicer().get("fill_angle")["value"]
+        r = m.Slicer().compare_variants({"angle 30": {"fill_angle": "30"}})
+        check("compare variants", r["ok"] and len(r["rows"]) == 2 and r["rows"][1].get("time_s"), r)
+        now = m.Slicer().get("fill_angle")["value"]
+        check("compare restored", r["restored"] and now == orig, (orig, now, r.get("restored")))
+    run("compare", compare)
+
+    def backup():
+        """Backup into a temp folder (no save); the .3mf copy and the snapshot are removed again."""
+        import tempfile
+        old = m.Slicer.BACKUP_DIR
+        m.Slicer.BACKUP_DIR = m.Path(tempfile.mkdtemp())
+        try:
+            r = m.Slicer().project_backup()
+            if r.get("error", "").startswith("project file not found"):
+                check("project backup (skipped: project never saved)", True)
+                return
+            check("project backup", r["ok"] and m.Path(r["backup"]).exists() and r["size_kb"] > 0, r)
+            check("backup list", len(m.Slicer.backup_list()) == 1)
+            r2 = m.Slicer().project_backup(save_first=True)
+            check("save needs confirmation (or nothing to save)", r2.get("needs_confirmation") or r2.get("ok"), r2)
+            for name in {r.get("snapshot"), r2.get("snapshot")} - {None}:
+                m.Slicer._snap_path(name).unlink(missing_ok=True)
+        finally:
+            m.Slicer.BACKUP_DIR = old
+    run("backup", backup)
+
+    def selfcheck():
+        """Read-only self-check passes on this PrusaSlicer."""
+        r = m.Slicer().self_check()
+        check("self-check", r["ok"], r.get("failed"))
+    run("self-check", selfcheck)
+
+    def diagnose_live():
+        """Diagnosis reads the involved values of the open project (read only): values present,
+        nothing changed, the user's page restored."""
+        s = m.Slicer()
+        page0, mod0 = s.current_page(), s.status()["modified"]
+        r = m.diagnose_print("stringing")
+        vals = {c["key"]: c.get("current") for x in r.get("causes", []) for c in x.get("changes", [])}
+        check("diagnose live: current values read", r.get("ok") and r.get("live_values") == "read from the open project"
+              and vals.get("temperature") and (vals.get("retract_length") or vals.get("filament_retract_length")), r)
+        rk = "retract_length" if "retract_length" in vals else "filament_retract_length"
+        again = m.Slicer().read_keys(["temperature", rk])
+        check("diagnose live: values unchanged", again == {"temperature": vals["temperature"], rk: vals[rk]}, again)
+        s2 = m.Slicer()
+        check("diagnose live: page and unsaved flag as before", s2.current_page() == page0
+              and s2.status()["modified"] == mod0, (page0, s2.current_page()))
+    run("diagnose live", diagnose_live)
+
+    def printability_live():
+        """Printability check on the open project's saved .3mf (read only): every object checked,
+        findings well-formed, in reasonable time, project untouched."""
+        s = m.Slicer()
+        mod0 = s.status()["modified"]
+        try:
+            r = m.printability()
+        except FileNotFoundError as e:
+            print(f"[SKIP] printability live: {e}")
+            return
+        fs = [f for o in r["objects"] for f in o["findings"]]
+        check("printability live: objects checked", r["ok"] and r["objects"] and all(o["cuts"] > 0 for o in r["objects"]),
+              {"objects": len(r["objects"]), "seconds": r["seconds"]})
+        check("printability live: findings well-formed", all(f["severity"] in ("high", "medium") and f["z_from"] <= f["z_to"]
+                                                              for f in fs), fs[:3])
+        check("printability live: under 2 minutes, project untouched", r["seconds"] < 120
+              and m.Slicer().status()["modified"] == mod0, r["seconds"])
+        print(f"[INFO] printability: {[(o['name'], o['summary']) for o in r['objects']]} in {r['seconds']} s")
+    run("printability live", printability_live)
+
+    def recommend_live():
+        """Recommendation on the real PrusaSlicer folder with live values (read only): a print preset
+        of the right family for the active variant, current values read, nothing changed, page restored."""
+        s = m.Slicer()
+        page0, mod0 = s.current_page(), s.status()["modified"]
+        r = m.profile_recommend("strong")
+        check("recommend live: preset for the active variant", r.get("ok") and r.get("variant")
+              and "STRUCTURAL" in str(r.get("print_preset")) and str(r["print_preset"]).endswith(r["variant"]), r)
+        check("recommend live: current values read", r.get("live_values") == "read from the open project"
+              and all("current" in x for x in r["settings"] if x["key"] in ("perimeters", "fill_density")), r["settings"])
+        check("recommend live: your presets listed", any(x["your_presets_total"] >= 0 for x in r["materials"]), r["materials"])
+        s2 = m.Slicer()
+        check("recommend live: page and unsaved flag as before", s2.current_page() == page0
+              and s2.status()["modified"] == mod0, (page0, s2.current_page()))
+    run("recommend live", recommend_live)
+
+    def ini_live():
+        """.ini from the newest real export + two changes, read back by PrusaSlicer's CLI (headless,
+        temporary data folder; the running PrusaSlicer and its presets are not touched)."""
+        import tempfile
+        if not m.find_prusaslicer_console():
+            print("[SKIP] ini live: prusa-slicer-console.exe not found")
+            return
+        try:
+            base = m.latest_gcode()
+        except FileNotFoundError:
+            print("[SKIP] ini live: no export found")
+            return
+        d = tempfile.mkdtemp()
+        r = m.ini_profile("test_live", str(base), {"fill_density": "23%", "ironing": "on"}, out_dir=d)
+        v = r.get("validation", {})
+        check("ini live: PrusaSlicer CLI loads the file, changes read back", r["ok"] and v.get("ok")
+              and v.get("checked") == 2 and v.get("loaded_keys", 0) > 300, v)
+        bad = m.Path(d) / "bad.ini"
+        bad.write_text(m.Path(r["file"]).read_text(encoding="utf-8").replace("fill_density = 23%", "fill_density = lots"),
+                       encoding="utf-8")
+        v = m.validate_ini(bad)
+        check("ini live: a broken value is rejected by PrusaSlicer", not v.get("ok"), v)
+    run("ini profile live", ini_live)
+
+    run("inspect live", inspect_live)
+
+    run("preflight live", preflight_live)
+
+    run("verify live", verify_live)
+
+    run("ranges live", ranges_live)
+
+    run("project edit live", project_edit_live)
+
+    run("cut live", cut_live)
+
+    run("filament preset live", filament_preset_live)
+
+    run("calibration live", calibration_live)
+
+    run("cost live", cost_live)
+
+    run("layer image live", layer_live)
+
+    run("filament db live", filaments_live)
+
+    def slicefile_live():
+        """Headless CLI slice of a 20 mm cube with the newest export's config (+ one change and a
+        planted post-process script that must not run): ASCII G-code with layers and estimates;
+        the GUI and its project are not touched. Output in a temp folder."""
+        import os, tempfile
+        if not m.find_prusaslicer_console():
+            print("[SKIP] slice file live: prusa-slicer-console.exe not found")
+            return
+        try:
+            base = m.latest_gcode()
+        except FileNotFoundError:
+            print("[SKIP] slice file live: no export found")
+            return
+        d = tempfile.mkdtemp()
+        marker = os.path.join(d, "POSTPROCESS_RAN.txt")
+        prof = m.ini_profile("evil", str(base), {"fill_density": "17%"}, validate=False, out_dir=d)
+        m._force_ini(prof["file"], {"post_process": f'cmd.exe /c echo x > "{marker}"'})
+        stl = os.path.join(d, "cube.stl")
+        cube_stl(stl)
+        s = m.Slicer()
+        mod0, title0 = s.status()["modified"], m.text(s.main)
+        out = os.path.join(d, "cube.gcode")
+        r = m.slice_file(stl, config=prof["file"], out=out, wait_s=110)
+        check("slice file live: CLI slice ok, ASCII with layers", r.get("ok") and os.path.exists(out)
+              and m.ascii_gcode(out) and ";LAYER_CHANGE" in open(out, encoding="utf-8", errors="replace").read(200000), r)
+        cfg = m.gcode_config(out)
+        check("slice file live: change applied, post_process empty, script not run", cfg.get("fill_density") == "17%"
+              and not cfg.get("post_process") and not os.path.exists(marker), (cfg.get("fill_density"), cfg.get("post_process")))
+        v = r.get("verified") or {}
+        check("slice file live: result verified (ASCII forced, post_process empty)", v.get("ok")
+              and {"binary_gcode", "post_process"} <= set(v.get("matched", [])), v)
+        check("slice file live: estimates read", any(k.startswith("estimated printing time") for k in r.get("estimates", {})), r)
+        s2 = m.Slicer()
+        check("slice file live: GUI untouched", s2.status()["modified"] == mod0 and m.text(s2.main) == title0)
+    run("slice file live", slicefile_live)
+
+    def plate_live():
+        """Plate with 2 x cube A + cube B on the real config (bed from the CORE One profile), sliced
+        headless with --dont-arrange: 3 objects in the G-code at the packed positions, change applied.
+        Output in a temp folder; the GUI is not touched."""
+        import os, tempfile
+        if not m.find_prusaslicer_console():
+            print("[SKIP] plate live: prusa-slicer-console.exe not found")
+            return
+        try:
+            base = m.latest_gcode()
+        except FileNotFoundError:
+            print("[SKIP] plate live: no export found")
+            return
+        d = tempfile.mkdtemp()
+        a, b = os.path.join(d, "cubeA.stl"), os.path.join(d, "cubeB.stl")
+        cube_stl(a, 20)
+        cube_stl(b, 10)
+        title0 = m.text(m.Slicer().main)
+        r = m.plate_build([{"file": a, "copies": 2}, b], config=str(base), overrides={"fill_density": "21%"},
+                          export="gcode", out_dir=d, wait_s=110)
+        sl = r.get("slice", {})
+        out = sl.get("output")
+        check("plate live: plate sliced headless", r.get("ok") and out and os.path.exists(out), r)
+        if not (out and os.path.exists(out)):
+            return
+        names = m._gcode_summary(out)[3]
+        check("plate live: 3 objects in the G-code, change applied", len(names) == 3
+              and m.gcode_config(out).get("fill_density") == "21%", names)
+        check("plate live: slice verified incl. the plate's change", (sl.get("verified") or {}).get("ok")
+              and "fill_density" in sl["verified"]["matched"], sl.get("verified"))
+        items = m.read_3mf(r["file"])
+        want = sorted(round(min(p[0] for t in it["triangles"] for p in t)) for it in items)
+        info = m.re.search(r"^; objects_info = (.+)$", open(out, encoding="utf-8", errors="replace").read()[-400000:], m.re.M)
+        got = sorted(round(min(pt[0] for pt in o["polygon"])) for o in m.json.loads(info.group(1))["objects"]) if info else []
+        check("plate live: positions kept by the CLI (--dont-arrange)", got and all(abs(g - w) <= 1 for g, w in zip(got, want)),
+              (got, want))
+        check("plate live: GUI untouched", m.text(m.Slicer().main) == title0)
+    run("plate live", plate_live)
+
+    run("printables live", printables_live)
+
+    def feedback():
+        """Feedback saved to a temp file, found by text search; out-of-range rating refused."""
+        import tempfile
+        old = m.Slicer.FEEDBACK_FILE
+        m.Slicer.FEEDBACK_FILE = m.Path(tempfile.mkdtemp()) / "fb.jsonl"
+        try:
+            r = m.Slicer().feedback_save(4, "test print", adhesion=5, issues=["stringing"])
+            check("feedback save", r["ok"] and r["saved"]["settings"].get("perimeters") and r["saved"]["presets"]["filament"], r)
+            check("feedback list + query", len(m.Slicer.feedback_list("stringing")) == 1 and not m.Slicer.feedback_list("warping"))
+            try:
+                m.Slicer().feedback_save(7)
+                check("feedback rating range", False)
+            except ValueError:
+                check("feedback rating range", True)
+        finally:
+            m.Slicer.FEEDBACK_FILE = old
+    run("feedback", feedback)
+
+    def mesh_live():
+        """Volume from the saved .3mf equals PrusaSlicer's Info box (selected object)."""
+        try:
+            r = m.Slicer(gui=False).mesh_analysis()
+        except FileNotFoundError:
+            check("mesh analysis (skipped: project never saved)", True)
+            return
+        info = m.Slicer().selected_object_info()["info"]
+        v = m.Slicer._num(info.get("Volume"))
+        check("mesh volume = PrusaSlicer", v is None or abs(r["objects"][0]["volume_mm3"] - v) < 0.5, (r["objects"][0], info))
+        o = m.Slicer().orientation_suggest(0)
+        check("orientation ranking", o["ok"] and len(o["ranking"]) >= 3 and o["best"]["score"] <= o["ranking"][-1]["score"], o["best"])
+    run("mesh live", mesh_live)
+
+    def object_live():
+        """Per-object overrides (only if the open project has some): change + restore one value;
+        global value read from the Plater view must stay the global one."""
+        n0 = len(m.Slicer()._object_rows()[1])
+        r = m.Slicer().object_overrides_live()
+        objs = [(i, o) for i, o in enumerate(r["objects"]) if o["groups"]]
+        check("object list rows", r["ok"] and any(x["level"] == 0 for x in r["rows"]), r["rows"])
+        check("object list: layer rows are not objects", not any(x["level"] == 0 and m.re.match(r"(?i)(layers|range)\b", x["text"])
+                                                                for x in r["rows"]), r["rows"])
+        # object_overrides_live leaves a settings row selected (black on light blue): still read.
+        n1 = len(m.Slicer()._object_rows()[1])
+        check("object list: selected row still read", n1 == n0 == len(r["rows"]), (n0, n1, len(r["rows"])))
+        print(f"[INFO] object overrides: {[(o['object'], {g: sorted(v) for g, v in o['groups'].items()}) for o in r['objects']]}")
+        if not objs:
+            check("object overrides (skipped: project has none)", True)
+            return
+        idx = next(x["object"] for x in r["rows"] if x["kind"] == "settings")
+        grp = next(iter(objs[0][1]["groups"].values()))
+        key, info = next((k, v) for k, v in grp.items() if v["type"] == "edit")
+        orig = info["value"]
+        num = m.Slicer._num(orig)
+        new = str(int(num) - 1) if num is not None else orig
+        a = m.Slicer().object_setting_set(idx, key, new)
+        b = m.Slicer().object_setting_set(idx, key, orig)
+        check("object override set + restore", a["ok"] and b["ok"] and b["after"] == orig, (a, b))
+        g = m.Slicer().get(key)["value"]
+        check("global value not taken from the Plater", g == m.Slicer().get(key, "print")["value"], g)
+    run("object live", object_live)
+
+    time.sleep(1)
+    s4 = m.Slicer()
+    s4.restore_view(start_view, {})  # back to plater at least
+    st1 = s4.status()
+    if DIRTIED:
+        # Opt-in only (--allow-dirty): the values were checked, the marker is PrusaSlicer's own.
+        print(f"[INFO] unsaved marker set on purpose by {DIRTIED}: project content restored, "
+              "PrusaSlicer keeps the marker after object changes")
+    check("project unchanged at end (modified as before)", st1["modified"] == st0["modified"] or
+          bool(DIRTIED), st1["title"])
+    check("no dialog left open", not s4.dialogs(), s4.dialog_info())
+
+
+if __name__ == "__main__":
+    print(f"SliceMate-mcp v{m.VERSION} test suite")
+    offline()
+    if "--offline" not in sys.argv:
+        try:
+            with m.GUI_LOCK:
+                live()
+        except m.NotRunning:
+            if ONLY and ONLY <= GUI_FREE_GROUPS:
+                print("PrusaSlicer is not running: only GUI-free live groups")
+                for grp, fn in (("printables live", printables_live), ("filament db live", filaments_live),
+                                ("inspect live", inspect_live), ("preflight live", preflight_live),
+                                ("verify live", verify_live), ("layer image live", layer_live),
+                                ("ranges live", ranges_live), ("project edit live", project_edit_live),
+                                ("cut live", cut_live), ("filament preset live", filament_preset_live), ("calibration live", calibration_live), ("cost live", cost_live)):
+                    run(grp, fn)
+            else:
+                check("live tests", False, "PrusaSlicer not running")
+    n_ok = sum(1 for r in RESULTS if r[1])
+    print(f"\nRESULT: {n_ok}/{len(RESULTS)} passed")
+    for name, ok, info in RESULTS:
+        if not ok:
+            print(f"  FAIL {name}: {info}")

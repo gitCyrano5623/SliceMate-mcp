@@ -1,0 +1,1495 @@
+{
+ "_about": {
+  "fields": {
+   "keys": "setting key -> [tab, page]; tab = print | filament | printer, page = name in the page tree. Per-extruder keys carry an index: retract_length[0] = extruder 1",
+   "pages": "tab -> page names in tree order, as seen during the last full walk",
+   "prusaslicer": "PrusaSlicer version the index belongs to; another version triggers a rebuild",
+   "updated": "local time of the last write"
+  },
+  "file": "settings_index.json - where each setting lives in the PrusaSlicer GUI (cache, safe to delete)",
+  "notes": [
+   "Only keys that exist in prusaslicer_manual.json are used (GUI pseudo keys such as Normal_legend are skipped).",
+   "If a setting is not at the recorded place, the MCP searches once and corrects the entry."
+  ],
+  "written_by": "slicemate_mcp.py: build_index() (full walk, ~30 s) and _remember() (one correction)"
+ },
+ "keys": {
+  "arc_fitting": [
+   "print",
+   "Advanced"
+  ],
+  "autoemit_temperature_commands": [
+   "printer",
+   "Custom G-code"
+  ],
+  "automatic_extrusion_widths": [
+   "print",
+   "Advanced"
+  ],
+  "automatic_infill_combination": [
+   "print",
+   "Infill"
+  ],
+  "automatic_infill_combination_max_layer_height": [
+   "print",
+   "Infill"
+  ],
+  "avoid_crossing_curled_overhangs": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "avoid_crossing_perimeters": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "avoid_crossing_perimeters_max_detour": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "bed_temperature": [
+   "filament",
+   "Filament"
+  ],
+  "bed_temperature_extruder": [
+   "print",
+   "Multiple Extruders"
+  ],
+  "before_layer_gcode": [
+   "printer",
+   "Custom G-code"
+  ],
+  "between_objects_gcode": [
+   "printer",
+   "Custom G-code"
+  ],
+  "binary_gcode": [
+   "printer",
+   "General"
+  ],
+  "bottom_fill_pattern": [
+   "print",
+   "Infill"
+  ],
+  "bottom_solid_layers": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "bottom_solid_min_thickness": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "bridge_acceleration": [
+   "print",
+   "Speed"
+  ],
+  "bridge_angle": [
+   "print",
+   "Infill"
+  ],
+  "bridge_fan_speed": [
+   "filament",
+   "Cooling"
+  ],
+  "bridge_flow_ratio": [
+   "print",
+   "Advanced"
+  ],
+  "bridge_speed": [
+   "print",
+   "Speed"
+  ],
+  "brim_separation": [
+   "print",
+   "Skirt and brim"
+  ],
+  "brim_type": [
+   "print",
+   "Skirt and brim"
+  ],
+  "brim_width": [
+   "print",
+   "Skirt and brim"
+  ],
+  "chamber_minimal_temperature": [
+   "filament",
+   "Filament"
+  ],
+  "chamber_temperature": [
+   "filament",
+   "Filament"
+  ],
+  "color_change_gcode": [
+   "printer",
+   "Custom G-code"
+  ],
+  "compatible_printers_condition": [
+   "print",
+   "Dependencies"
+  ],
+  "compatible_prints_condition": [
+   "filament",
+   "Dependencies"
+  ],
+  "complete_objects": [
+   "print",
+   "Output options"
+  ],
+  "cooling": [
+   "filament",
+   "Cooling"
+  ],
+  "cooling_perimeter_transition_distance": [
+   "filament",
+   "Cooling"
+  ],
+  "cooling_slowdown_logic": [
+   "filament",
+   "Cooling"
+  ],
+  "custom_parameters_filament": [
+   "filament",
+   "Custom G-code"
+  ],
+  "custom_parameters_print": [
+   "print",
+   "Advanced"
+  ],
+  "custom_parameters_printer": [
+   "printer",
+   "Custom G-code"
+  ],
+  "default_acceleration": [
+   "print",
+   "Speed"
+  ],
+  "deretract_speed[0]": [
+   "printer",
+   "Extruder 1"
+  ],
+  "disable_fan_first_layers": [
+   "filament",
+   "Cooling"
+  ],
+  "dont_support_bridges": [
+   "print",
+   "Support material"
+  ],
+  "draft_shield": [
+   "print",
+   "Skirt and brim"
+  ],
+  "elefant_foot_compensation": [
+   "print",
+   "Advanced"
+  ],
+  "enable_dynamic_fan_speeds": [
+   "filament",
+   "Cooling"
+  ],
+  "enable_dynamic_overhang_speeds": [
+   "print",
+   "Speed"
+  ],
+  "end_filament_gcode": [
+   "filament",
+   "Custom G-code"
+  ],
+  "end_gcode": [
+   "printer",
+   "Custom G-code"
+  ],
+  "ensure_vertical_shell_thickness": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "external_perimeter_acceleration": [
+   "print",
+   "Speed"
+  ],
+  "external_perimeter_extrusion_width": [
+   "print",
+   "Advanced"
+  ],
+  "external_perimeter_speed": [
+   "print",
+   "Speed"
+  ],
+  "external_perimeters_first": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "extra_perimeters": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "extra_perimeters_on_overhangs": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "extruder_clearance_height": [
+   "printer",
+   "General"
+  ],
+  "extruder_clearance_radius": [
+   "printer",
+   "General"
+  ],
+  "extruder_colour[0]": [
+   "printer",
+   "Extruder 1"
+  ],
+  "extruder_offset[0]": [
+   "printer",
+   "Extruder 1"
+  ],
+  "extrusion_multiplier": [
+   "filament",
+   "Filament"
+  ],
+  "extrusion_width": [
+   "print",
+   "Advanced"
+  ],
+  "fan_always_on": [
+   "filament",
+   "Cooling"
+  ],
+  "fan_below_layer_time": [
+   "filament",
+   "Cooling"
+  ],
+  "filament_abrasive": [
+   "filament",
+   "Advanced"
+  ],
+  "filament_colour": [
+   "filament",
+   "Filament"
+  ],
+  "filament_cooling_final_speed": [
+   "filament",
+   "Advanced"
+  ],
+  "filament_cooling_initial_speed": [
+   "filament",
+   "Advanced"
+  ],
+  "filament_cooling_moves": [
+   "filament",
+   "Advanced"
+  ],
+  "filament_cost": [
+   "filament",
+   "Filament"
+  ],
+  "filament_density": [
+   "filament",
+   "Filament"
+  ],
+  "filament_deretract_speed": [
+   "filament",
+   "Filament Overrides"
+  ],
+  "filament_diameter": [
+   "filament",
+   "Filament"
+  ],
+  "filament_flush_speed": [
+   "filament",
+   "Advanced"
+  ],
+  "filament_flush_volume": [
+   "filament",
+   "Advanced"
+  ],
+  "filament_infill_max_crossing_speed": [
+   "filament",
+   "Advanced"
+  ],
+  "filament_infill_max_speed": [
+   "filament",
+   "Advanced"
+  ],
+  "filament_load_time": [
+   "filament",
+   "Advanced"
+  ],
+  "filament_loading_speed": [
+   "filament",
+   "Advanced"
+  ],
+  "filament_loading_speed_start": [
+   "filament",
+   "Advanced"
+  ],
+  "filament_max_volumetric_speed": [
+   "filament",
+   "Advanced"
+  ],
+  "filament_minimal_purge_on_wipe_tower": [
+   "filament",
+   "Advanced"
+  ],
+  "filament_multitool_ramming": [
+   "filament",
+   "Advanced"
+  ],
+  "filament_multitool_ramming_flow": [
+   "filament",
+   "Advanced"
+  ],
+  "filament_multitool_ramming_volume": [
+   "filament",
+   "Advanced"
+  ],
+  "filament_notes": [
+   "filament",
+   "Notes"
+  ],
+  "filament_purge_multiplier": [
+   "filament",
+   "Advanced"
+  ],
+  "filament_retract_before_travel": [
+   "filament",
+   "Filament Overrides"
+  ],
+  "filament_retract_before_wipe": [
+   "filament",
+   "Filament Overrides"
+  ],
+  "filament_retract_layer_change": [
+   "filament",
+   "Filament Overrides"
+  ],
+  "filament_retract_length": [
+   "filament",
+   "Filament Overrides"
+  ],
+  "filament_retract_length_toolchange": [
+   "filament",
+   "Filament Overrides"
+  ],
+  "filament_retract_lift": [
+   "filament",
+   "Filament Overrides"
+  ],
+  "filament_retract_lift_above": [
+   "filament",
+   "Filament Overrides"
+  ],
+  "filament_retract_lift_below": [
+   "filament",
+   "Filament Overrides"
+  ],
+  "filament_retract_restart_extra": [
+   "filament",
+   "Filament Overrides"
+  ],
+  "filament_retract_restart_extra_toolchange": [
+   "filament",
+   "Filament Overrides"
+  ],
+  "filament_retract_speed": [
+   "filament",
+   "Filament Overrides"
+  ],
+  "filament_seam_gap_distance": [
+   "filament",
+   "Filament Overrides"
+  ],
+  "filament_shrinkage_compensation_xy": [
+   "filament",
+   "Advanced"
+  ],
+  "filament_shrinkage_compensation_z": [
+   "filament",
+   "Advanced"
+  ],
+  "filament_soluble": [
+   "filament",
+   "Advanced"
+  ],
+  "filament_spool_weight": [
+   "filament",
+   "Filament"
+  ],
+  "filament_stamping_distance": [
+   "filament",
+   "Advanced"
+  ],
+  "filament_stamping_loading_speed": [
+   "filament",
+   "Advanced"
+  ],
+  "filament_toolchange_delay": [
+   "filament",
+   "Advanced"
+  ],
+  "filament_travel_lift_before_obstacle": [
+   "filament",
+   "Filament Overrides"
+  ],
+  "filament_travel_max_lift": [
+   "filament",
+   "Filament Overrides"
+  ],
+  "filament_travel_ramping_lift": [
+   "filament",
+   "Filament Overrides"
+  ],
+  "filament_travel_slope": [
+   "filament",
+   "Filament Overrides"
+  ],
+  "filament_type": [
+   "filament",
+   "Advanced"
+  ],
+  "filament_unload_time": [
+   "filament",
+   "Advanced"
+  ],
+  "filament_unloading_speed": [
+   "filament",
+   "Advanced"
+  ],
+  "filament_unloading_speed_start": [
+   "filament",
+   "Advanced"
+  ],
+  "filament_wipe": [
+   "filament",
+   "Filament Overrides"
+  ],
+  "fill_angle": [
+   "print",
+   "Infill"
+  ],
+  "fill_density": [
+   "print",
+   "Infill"
+  ],
+  "fill_pattern": [
+   "print",
+   "Infill"
+  ],
+  "first_layer_acceleration": [
+   "print",
+   "Speed"
+  ],
+  "first_layer_acceleration_over_raft": [
+   "print",
+   "Speed"
+  ],
+  "first_layer_bed_temperature": [
+   "filament",
+   "Filament"
+  ],
+  "first_layer_extrusion_width": [
+   "print",
+   "Advanced"
+  ],
+  "first_layer_height": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "first_layer_infill_speed": [
+   "print",
+   "Speed"
+  ],
+  "first_layer_speed": [
+   "print",
+   "Speed"
+  ],
+  "first_layer_speed_over_raft": [
+   "print",
+   "Speed"
+  ],
+  "first_layer_temperature": [
+   "filament",
+   "Filament"
+  ],
+  "full_fan_speed_layer": [
+   "filament",
+   "Cooling"
+  ],
+  "fuzzy_skin": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "fuzzy_skin_point_dist": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "fuzzy_skin_thickness": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "gap_fill_enabled": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "gap_fill_speed": [
+   "print",
+   "Speed"
+  ],
+  "gcode_comments": [
+   "print",
+   "Output options"
+  ],
+  "gcode_flavor": [
+   "printer",
+   "General"
+  ],
+  "gcode_label_objects": [
+   "print",
+   "Output options"
+  ],
+  "gcode_resolution": [
+   "print",
+   "Advanced"
+  ],
+  "idle_temperature": [
+   "filament",
+   "Filament"
+  ],
+  "infill_acceleration": [
+   "print",
+   "Speed"
+  ],
+  "infill_anchor": [
+   "print",
+   "Infill"
+  ],
+  "infill_anchor_max": [
+   "print",
+   "Infill"
+  ],
+  "infill_every_layers": [
+   "print",
+   "Infill"
+  ],
+  "infill_extruder": [
+   "print",
+   "Multiple Extruders"
+  ],
+  "infill_extrusion_width": [
+   "print",
+   "Advanced"
+  ],
+  "infill_first": [
+   "print",
+   "Infill"
+  ],
+  "infill_overlap": [
+   "print",
+   "Advanced"
+  ],
+  "infill_speed": [
+   "print",
+   "Speed"
+  ],
+  "interface_shells": [
+   "print",
+   "Multiple Extruders"
+  ],
+  "interlocking_beam": [
+   "print",
+   "Multiple Extruders"
+  ],
+  "interlocking_beam_layer_count": [
+   "print",
+   "Multiple Extruders"
+  ],
+  "interlocking_beam_width": [
+   "print",
+   "Multiple Extruders"
+  ],
+  "interlocking_boundary_avoidance": [
+   "print",
+   "Multiple Extruders"
+  ],
+  "interlocking_depth": [
+   "print",
+   "Multiple Extruders"
+  ],
+  "interlocking_orientation": [
+   "print",
+   "Multiple Extruders"
+  ],
+  "ironing": [
+   "print",
+   "Infill"
+  ],
+  "ironing_flowrate": [
+   "print",
+   "Infill"
+  ],
+  "ironing_spacing": [
+   "print",
+   "Infill"
+  ],
+  "ironing_speed": [
+   "print",
+   "Speed"
+  ],
+  "ironing_type": [
+   "print",
+   "Infill"
+  ],
+  "layer_gcode": [
+   "printer",
+   "Custom G-code"
+  ],
+  "layer_height": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "machine_limits_usage": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_max_acceleration_e[0]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_max_acceleration_e[1]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_max_acceleration_extruding[0]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_max_acceleration_extruding[1]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_max_acceleration_retracting[0]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_max_acceleration_retracting[1]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_max_acceleration_travel[0]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_max_acceleration_travel[1]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_max_acceleration_x[0]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_max_acceleration_x[1]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_max_acceleration_y[0]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_max_acceleration_y[1]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_max_acceleration_z[0]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_max_acceleration_z[1]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_max_feedrate_e[0]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_max_feedrate_e[1]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_max_feedrate_x[0]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_max_feedrate_x[1]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_max_feedrate_y[0]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_max_feedrate_y[1]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_max_feedrate_z[0]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_max_feedrate_z[1]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_max_jerk_e[0]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_max_jerk_e[1]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_max_jerk_x[0]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_max_jerk_x[1]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_max_jerk_y[0]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_max_jerk_y[1]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_max_jerk_z[0]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_max_jerk_z[1]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_max_junction_deviation[0]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_max_junction_deviation[1]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_min_extruding_rate[0]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_min_extruding_rate[1]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_min_travel_rate[0]": [
+   "printer",
+   "Machine limits"
+  ],
+  "machine_min_travel_rate[1]": [
+   "printer",
+   "Machine limits"
+  ],
+  "max_fan_speed": [
+   "filament",
+   "Cooling"
+  ],
+  "max_layer_height[0]": [
+   "printer",
+   "Extruder 1"
+  ],
+  "max_print_height": [
+   "printer",
+   "General"
+  ],
+  "max_print_speed": [
+   "print",
+   "Speed"
+  ],
+  "max_volumetric_extrusion_rate_slope_negative": [
+   "print",
+   "Speed"
+  ],
+  "max_volumetric_extrusion_rate_slope_positive": [
+   "print",
+   "Speed"
+  ],
+  "max_volumetric_speed": [
+   "print",
+   "Speed"
+  ],
+  "min_bead_width": [
+   "print",
+   "Advanced"
+  ],
+  "min_fan_speed": [
+   "filament",
+   "Cooling"
+  ],
+  "min_feature_size": [
+   "print",
+   "Advanced"
+  ],
+  "min_layer_height[0]": [
+   "printer",
+   "Extruder 1"
+  ],
+  "min_print_speed": [
+   "filament",
+   "Cooling"
+  ],
+  "min_skirt_length": [
+   "print",
+   "Skirt and brim"
+  ],
+  "mmu_segmented_region_interlocking_depth": [
+   "print",
+   "Multiple Extruders"
+  ],
+  "mmu_segmented_region_max_width": [
+   "print",
+   "Multiple Extruders"
+  ],
+  "notes": [
+   "print",
+   "Notes"
+  ],
+  "nozzle_diameter[0]": [
+   "printer",
+   "Extruder 1"
+  ],
+  "nozzle_high_flow[0]": [
+   "printer",
+   "Extruder 1"
+  ],
+  "only_one_perimeter_first_layer": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "only_retract_when_crossing_perimeters": [
+   "print",
+   "Infill"
+  ],
+  "ooze_prevention": [
+   "print",
+   "Multiple Extruders"
+  ],
+  "output_filename_format": [
+   "print",
+   "Output options"
+  ],
+  "over_bridge_speed": [
+   "print",
+   "Speed"
+  ],
+  "overhang_fan_speed_0": [
+   "filament",
+   "Cooling"
+  ],
+  "overhang_fan_speed_1": [
+   "filament",
+   "Cooling"
+  ],
+  "overhang_fan_speed_2": [
+   "filament",
+   "Cooling"
+  ],
+  "overhang_fan_speed_3": [
+   "filament",
+   "Cooling"
+  ],
+  "overhang_speed_0": [
+   "print",
+   "Speed"
+  ],
+  "overhang_speed_1": [
+   "print",
+   "Speed"
+  ],
+  "overhang_speed_2": [
+   "print",
+   "Speed"
+  ],
+  "overhang_speed_3": [
+   "print",
+   "Speed"
+  ],
+  "overhangs": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "pause_print_gcode": [
+   "printer",
+   "Custom G-code"
+  ],
+  "perimeter_acceleration": [
+   "print",
+   "Speed"
+  ],
+  "perimeter_extruder": [
+   "print",
+   "Multiple Extruders"
+  ],
+  "perimeter_extrusion_width": [
+   "print",
+   "Advanced"
+  ],
+  "perimeter_generator": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "perimeter_speed": [
+   "print",
+   "Speed"
+  ],
+  "perimeters": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "post_process": [
+   "print",
+   "Output options"
+  ],
+  "prefer_clockwise_movements": [
+   "printer",
+   "General"
+  ],
+  "printer_notes": [
+   "printer",
+   "Notes"
+  ],
+  "raft_contact_distance": [
+   "print",
+   "Support material"
+  ],
+  "raft_expansion": [
+   "print",
+   "Support material"
+  ],
+  "raft_first_layer_density": [
+   "print",
+   "Support material"
+  ],
+  "raft_first_layer_expansion": [
+   "print",
+   "Support material"
+  ],
+  "raft_layers": [
+   "print",
+   "Support material"
+  ],
+  "remaining_times": [
+   "printer",
+   "General"
+  ],
+  "resolution": [
+   "print",
+   "Advanced"
+  ],
+  "retract_before_travel[0]": [
+   "printer",
+   "Extruder 1"
+  ],
+  "retract_before_wipe[0]": [
+   "printer",
+   "Extruder 1"
+  ],
+  "retract_layer_change[0]": [
+   "printer",
+   "Extruder 1"
+  ],
+  "retract_length[0]": [
+   "printer",
+   "Extruder 1"
+  ],
+  "retract_length_toolchange[0]": [
+   "printer",
+   "Extruder 1"
+  ],
+  "retract_lift[0]": [
+   "printer",
+   "Extruder 1"
+  ],
+  "retract_lift_above[0]": [
+   "printer",
+   "Extruder 1"
+  ],
+  "retract_lift_below[0]": [
+   "printer",
+   "Extruder 1"
+  ],
+  "retract_restart_extra[0]": [
+   "printer",
+   "Extruder 1"
+  ],
+  "retract_restart_extra_toolchange[0]": [
+   "printer",
+   "Extruder 1"
+  ],
+  "retract_speed[0]": [
+   "printer",
+   "Extruder 1"
+  ],
+  "scarf_seam_entire_loop": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "scarf_seam_length": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "scarf_seam_max_segment_length": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "scarf_seam_on_inner_perimeters": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "scarf_seam_only_on_smooth": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "scarf_seam_placement": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "scarf_seam_start_height": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "seam_gap_distance": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "seam_position": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "silent_mode": [
+   "printer",
+   "General"
+  ],
+  "single_extruder_multi_material": [
+   "printer",
+   "General"
+  ],
+  "single_extruder_multi_material_priming": [
+   "print",
+   "Multiple Extruders"
+  ],
+  "skirt_distance": [
+   "print",
+   "Skirt and brim"
+  ],
+  "skirt_height": [
+   "print",
+   "Skirt and brim"
+  ],
+  "skirts": [
+   "print",
+   "Skirt and brim"
+  ],
+  "slice_closing_radius": [
+   "print",
+   "Advanced"
+  ],
+  "slicing_mode": [
+   "print",
+   "Advanced"
+  ],
+  "slowdown_below_layer_time": [
+   "filament",
+   "Cooling"
+  ],
+  "small_perimeter_speed": [
+   "print",
+   "Speed"
+  ],
+  "solid_infill_acceleration": [
+   "print",
+   "Speed"
+  ],
+  "solid_infill_below_area": [
+   "print",
+   "Infill"
+  ],
+  "solid_infill_every_layers": [
+   "print",
+   "Infill"
+  ],
+  "solid_infill_extruder": [
+   "print",
+   "Multiple Extruders"
+  ],
+  "solid_infill_extrusion_width": [
+   "print",
+   "Advanced"
+  ],
+  "solid_infill_speed": [
+   "print",
+   "Speed"
+  ],
+  "spiral_vase": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "staggered_inner_seams": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "standby_temperature_delta": [
+   "print",
+   "Multiple Extruders"
+  ],
+  "start_filament_gcode": [
+   "filament",
+   "Custom G-code"
+  ],
+  "start_gcode": [
+   "printer",
+   "Custom G-code"
+  ],
+  "support_material": [
+   "print",
+   "Support material"
+  ],
+  "support_material_angle": [
+   "print",
+   "Support material"
+  ],
+  "support_material_auto": [
+   "print",
+   "Support material"
+  ],
+  "support_material_bottom_contact_distance": [
+   "print",
+   "Support material"
+  ],
+  "support_material_bottom_interface_layers": [
+   "print",
+   "Support material"
+  ],
+  "support_material_buildplate_only": [
+   "print",
+   "Support material"
+  ],
+  "support_material_closing_radius": [
+   "print",
+   "Support material"
+  ],
+  "support_material_contact_distance": [
+   "print",
+   "Support material"
+  ],
+  "support_material_enforce_layers": [
+   "print",
+   "Support material"
+  ],
+  "support_material_extruder": [
+   "print",
+   "Multiple Extruders"
+  ],
+  "support_material_extrusion_width": [
+   "print",
+   "Advanced"
+  ],
+  "support_material_interface_contact_loops": [
+   "print",
+   "Support material"
+  ],
+  "support_material_interface_extruder": [
+   "print",
+   "Multiple Extruders"
+  ],
+  "support_material_interface_layers": [
+   "print",
+   "Support material"
+  ],
+  "support_material_interface_pattern": [
+   "print",
+   "Support material"
+  ],
+  "support_material_interface_spacing": [
+   "print",
+   "Support material"
+  ],
+  "support_material_interface_speed": [
+   "print",
+   "Speed"
+  ],
+  "support_material_pattern": [
+   "print",
+   "Support material"
+  ],
+  "support_material_spacing": [
+   "print",
+   "Support material"
+  ],
+  "support_material_speed": [
+   "print",
+   "Speed"
+  ],
+  "support_material_style": [
+   "print",
+   "Support material"
+  ],
+  "support_material_synchronize_layers": [
+   "print",
+   "Support material"
+  ],
+  "support_material_threshold": [
+   "print",
+   "Support material"
+  ],
+  "support_material_with_sheath": [
+   "print",
+   "Support material"
+  ],
+  "support_material_xy_spacing": [
+   "print",
+   "Support material"
+  ],
+  "support_tree_angle": [
+   "print",
+   "Support material"
+  ],
+  "support_tree_angle_slow": [
+   "print",
+   "Support material"
+  ],
+  "support_tree_branch_diameter": [
+   "print",
+   "Support material"
+  ],
+  "support_tree_branch_diameter_angle": [
+   "print",
+   "Support material"
+  ],
+  "support_tree_branch_diameter_double_wall": [
+   "print",
+   "Support material"
+  ],
+  "support_tree_branch_distance": [
+   "print",
+   "Support material"
+  ],
+  "support_tree_tip_diameter": [
+   "print",
+   "Support material"
+  ],
+  "support_tree_top_rate": [
+   "print",
+   "Support material"
+  ],
+  "temperature": [
+   "filament",
+   "Filament"
+  ],
+  "template_custom_gcode": [
+   "printer",
+   "Custom G-code"
+  ],
+  "thick_bridges": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "thin_walls": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "thumbnails": [
+   "printer",
+   "General"
+  ],
+  "toolchange_gcode": [
+   "printer",
+   "Custom G-code"
+  ],
+  "toolchange_ordering": [
+   "print",
+   "Multiple Extruders"
+  ],
+  "top_fill_pattern": [
+   "print",
+   "Infill"
+  ],
+  "top_infill_extrusion_width": [
+   "print",
+   "Advanced"
+  ],
+  "top_one_perimeter_type": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "top_solid_infill_acceleration": [
+   "print",
+   "Speed"
+  ],
+  "top_solid_infill_speed": [
+   "print",
+   "Speed"
+  ],
+  "top_solid_layers": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "top_solid_min_thickness": [
+   "print",
+   "Layers and perimeters"
+  ],
+  "travel_acceleration": [
+   "print",
+   "Speed"
+  ],
+  "travel_lift_before_obstacle[0]": [
+   "printer",
+   "Extruder 1"
+  ],
+  "travel_max_lift[0]": [
+   "printer",
+   "Extruder 1"
+  ],
+  "travel_ramping_lift[0]": [
+   "printer",
+   "Extruder 1"
+  ],
+  "travel_short_distance_acceleration": [
+   "print",
+   "Speed"
+  ],
+  "travel_slope[0]": [
+   "printer",
+   "Extruder 1"
+  ],
+  "travel_speed": [
+   "print",
+   "Speed"
+  ],
+  "travel_speed_z": [
+   "print",
+   "Speed"
+  ],
+  "use_firmware_retraction": [
+   "printer",
+   "General"
+  ],
+  "use_relative_e_distances": [
+   "printer",
+   "General"
+  ],
+  "use_volumetric_e": [
+   "printer",
+   "General"
+  ],
+  "variable_layer_height": [
+   "printer",
+   "General"
+  ],
+  "wall_distribution_count": [
+   "print",
+   "Advanced"
+  ],
+  "wall_transition_angle": [
+   "print",
+   "Advanced"
+  ],
+  "wall_transition_filter_deviation": [
+   "print",
+   "Advanced"
+  ],
+  "wall_transition_length": [
+   "print",
+   "Advanced"
+  ],
+  "wipe[0]": [
+   "printer",
+   "Extruder 1"
+  ],
+  "wipe_tower": [
+   "print",
+   "Multiple Extruders"
+  ],
+  "wipe_tower_acceleration": [
+   "print",
+   "Speed"
+  ],
+  "wipe_tower_bridging": [
+   "print",
+   "Multiple Extruders"
+  ],
+  "wipe_tower_brim_width": [
+   "print",
+   "Multiple Extruders"
+  ],
+  "wipe_tower_cone_angle": [
+   "print",
+   "Multiple Extruders"
+  ],
+  "wipe_tower_extra_flow": [
+   "print",
+   "Multiple Extruders"
+  ],
+  "wipe_tower_extra_spacing": [
+   "print",
+   "Multiple Extruders"
+  ],
+  "wipe_tower_extruder": [
+   "print",
+   "Multiple Extruders"
+  ],
+  "wipe_tower_no_sparse_layers": [
+   "print",
+   "Multiple Extruders"
+  ],
+  "wipe_tower_width": [
+   "print",
+   "Multiple Extruders"
+  ],
+  "xy_size_compensation": [
+   "print",
+   "Advanced"
+  ],
+  "z_offset": [
+   "printer",
+   "General"
+  ]
+ },
+ "pages": {
+  "filament": [
+   "Filament",
+   "Cooling",
+   "Advanced",
+   "Filament Overrides",
+   "Custom G-code",
+   "Notes",
+   "Dependencies"
+  ],
+  "print": [
+   "Layers and perimeters",
+   "Infill",
+   "Skirt and brim",
+   "Support material",
+   "Speed",
+   "Multiple Extruders",
+   "Advanced",
+   "Output options",
+   "Notes",
+   "Dependencies"
+  ],
+  "printer": [
+   "General",
+   "Custom G-code",
+   "Machine limits",
+   "Extruder 1",
+   "Notes",
+   "Dependencies"
+  ]
+ },
+ "prusaslicer": "2.9.8",
+ "updated": "2026-12-12 21:51:37"
+}
