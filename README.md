@@ -12,7 +12,7 @@ Tested with PrusaSlicer 2.9.7 and 2.9.8 (FFF, Prusa CORE One+) on Windows 11, on
 
 ## Quick start
 
-1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and PrusaSlicer 2.9.x.
+1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and PrusaSlicer 2.9.8.
 2. Get the files: `git clone https://github.com/gitCyrano5623/SliceMate-mcp.git`, or Code > Download ZIP on GitHub.
 3. Check that the script starts: `uv run slicemate_mcp.py --version` (the first run downloads the dependencies).
 4. Add the server to the Claude app (see "Claude app configuration") and restart the app.
@@ -49,7 +49,7 @@ Both JSON files start with an `_about` section that explains their fields. JSON 
 
 ## Requirements
 
-- Windows 10/11, 64-bit; PrusaSlicer 2.9.x (FFF printer).
+- Windows 11 26H2, 64-bit; PrusaSlicer 2.9.8 (FFF printer).
 - Python 3.11 or newer, 64-bit (tested with 3.14). You don't have to install it yourself: uv uses an installed version or downloads a suitable one.
 - [uv](https://docs.astral.sh/uv/) installed (tested with 0.13.10). The dependencies are declared in the script header (PEP 723), and uv installs them on first start:
   - `mcp>=1.2,<2`: mcp 2.x removed `FastMCP`.
