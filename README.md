@@ -1,6 +1,6 @@
 # SliceMate-mcp v2.3.0
 
-A local MCP server that lets Claude read and change settings **live in the project currently open in PrusaSlicer** on Windows. It also switches presets and runs menu commands, with a reference manual for every setting.
+A local MCP server that lets Claude read and change settings **live in the project currently open in [PrusaSlicer 2.9.8](https://github.com/prusa3d/prusaslicer/releases#release-version_2.9.8)** on Windows. It also switches presets and runs menu commands, with a reference manual for every setting.
 
 - No cloud service and no preset files: it talks to the running PrusaSlicer window with Win32 messages.
 - The real mouse and keyboard focus are never touched.
@@ -8,7 +8,7 @@ A local MCP server that lets Claude read and change settings **live in the proje
 
 Tested with PrusaSlicer 2.9.7 and 2.9.8 (FFF, Prusa CORE One+) on Windows 11, on monitors with 144 and 216 DPI. Other printers and Windows setups are untested.
 
-> **Unofficial community project.** Not affiliated with or endorsed by Prusa Research or Anthropic. PrusaSlicer, PrusaLink, Printables and CORE One belong to Prusa Research, Claude belongs to Anthropic. The code was written with Claude. Use it at your own risk, and stay near the printer when you start a print through it.
+> **Unofficial community project.** Not affiliated with or endorsed by Prusa Research or Anthropic. PrusaSlicer, PrusaLink, Printables and CORE One belong to Prusa Research, Claude belongs to Anthropic. The code was written with Anthropic Claude, using the models "Opus" and "Fable". Use it at your own risk, and stay near the printer when you start a print through it.
 
 ## Quick start
 
