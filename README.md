@@ -12,7 +12,7 @@ Tested with PrusaSlicer 2.9.7 and 2.9.8 (FFF, Prusa CORE One+) on Windows 11, on
 
 ## How to install
 
-**1. Install or update the programs.** Open PowerShell (no admin window needed) and run:
+**1. Install or update the programs.** Start an elevated shell: press Win+X, choose **Terminal (Admin)** and confirm the prompt. PrusaSlicer needs admin rights because it installs to `C:\Program Files`. Close PrusaSlicer, then run (the same in CMD and PowerShell):
 
 ```powershell
 winget install --id Prusa3D.PrusaSlicer -e
@@ -20,18 +20,26 @@ winget install --id astral-sh.uv -e
 winget install --id Anthropic.Claude -e
 ```
 
-Already installed with winget? The same commands update them. You don't need to install Python: [uv](https://docs.astral.sh/uv/) uses the one you have or downloads a suitable version.
+Already installed? The same commands update them. Leave out the last one if your Claude app comes from the Microsoft Store. If you had to enter a different admin account, run the uv and Claude lines in a normal window instead, so that they are installed for you.
 
-**2. Check uv.** Open a **new** PowerShell window and run:
+You don't need to install Python: [uv](https://docs.astral.sh/uv/) uses the one you have or downloads a suitable version.
+
+**2. Check uv.** Close the elevated shell. Open a **new, normal** terminal window and run:
 
 ```powershell
 uv --version
 ```
 
-**3. Download SliceMate:**
+**3. Download SliceMate.** In PowerShell:
 
 ```powershell
 curl.exe -L -o "$HOME\Downloads\SliceMate-mcp.mcpb" https://github.com/gitCyrano5623/SliceMate-mcp/raw/main/mcpb/SliceMate-mcp.mcpb
+```
+
+Or in CMD:
+
+```bat
+curl.exe -L -o "%USERPROFILE%\Downloads\SliceMate-mcp.mcpb" https://github.com/gitCyrano5623/SliceMate-mcp/raw/main/mcpb/SliceMate-mcp.mcpb
 ```
 
 **4. Install it in Claude Desktop.** Quit Claude completely (also in the tray next to the clock) and start it again. Go to Settings > Extensions > Advanced settings > Install Extension and choose the file from your Downloads folder. The first start downloads the dependencies and can take a minute.
@@ -45,13 +53,13 @@ If the bundle does not start, use the manual setup and please open an issue. Use
 <details>
 <summary><b>Manual setup (without the bundle)</b></summary>
 
-Do steps 1 and 2 first, then:
+Do steps 1 and 2 first. Git also needs the elevated shell:
 
 ```powershell
 winget install --id Git.Git -e
 ```
 
-Open a **new** PowerShell window:
+Then open a **new, normal** PowerShell window:
 
 ```powershell
 git clone https://github.com/gitCyrano5623/SliceMate-mcp.git "$HOME\SliceMate-mcp"
