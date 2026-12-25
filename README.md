@@ -14,7 +14,7 @@ Tested with PrusaSlicer 2.9.7 and 2.9.8 (FFF, Prusa CORE One+) on Windows 11, on
 
 Install everything from an **elevated Command Prompt (CMD)**: press the Windows key, type `cmd`, press **Ctrl+Shift+Enter** and confirm with Yes. The title bar must say "Administrator". Use your own Windows account; it needs admin rights.
 
-**1. Install or update the programs.** Close PrusaSlicer, then run these commands one after the other:
+**1. Install or update the programs.** Run these commands one after the other. Close PrusaSlicer if it opens after the installation.
 
 ```bat
 winget install --id Prusa3D.PrusaSlicer -e
