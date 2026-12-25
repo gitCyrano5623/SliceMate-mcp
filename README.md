@@ -10,24 +10,65 @@ Tested with PrusaSlicer 2.9.7 and 2.9.8 (FFF, Prusa CORE One+) on Windows 11, on
 
 > **Unofficial community project.** Not affiliated with or endorsed by Prusa Research or Anthropic. PrusaSlicer, PrusaLink, Printables and CORE One belong to Prusa Research, Claude belongs to Anthropic. The code was written with Anthropic Claude, using the models "Opus" and "Fable". Use it at your own risk, and stay near the printer when you start a print through it.
 
-## Quick start
+## How to install
 
-**With the bundle (easiest):**
+**1. Install or update the programs.** Open PowerShell (no admin window needed) and run:
 
-1. Install PrusaSlicer 2.9.8 and [uv](https://docs.astral.sh/uv/getting-started/installation/).
-2. Download [SliceMate-mcp.mcpb](https://github.com/gitCyrano5623/SliceMate-mcp/raw/main/mcpb/SliceMate-mcp.mcpb).
-3. In Claude Desktop: Settings > Extensions > Advanced settings > Install Extension, choose the file. The first start downloads the dependencies and can take a minute.
-4. Open a project in PrusaSlicer and ask Claude, for example: "Which settings differ from my preset?" or "Show me where the seam position is."
+```powershell
+winget install --id Prusa3D.PrusaSlicer -e
+winget install --id astral-sh.uv -e
+winget install --id Anthropic.Claude -e
+```
 
-Your files (snapshots, recipes, `prusalink.json` ...) are then in the folder `SliceMate` in your user folder and stay there when you update. Use either the bundle or the manual setup below, not both. The bundle is new in v2.4.0: if it does not start, use the manual setup and please open an issue.
+Already installed with winget? The same commands update them. You don't need to install Python: [uv](https://docs.astral.sh/uv/) uses the one you have or downloads a suitable version.
 
-**Manual setup:**
+**2. Check uv.** Open a **new** PowerShell window and run:
 
-1. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and PrusaSlicer 2.9.8.
-2. Get the files: `git clone https://github.com/gitCyrano5623/SliceMate-mcp.git`, or Code > Download ZIP on GitHub.
-3. Check that the script starts: `uv run slicemate_mcp.py --version` (the first run downloads the dependencies).
-4. Add the server to the Claude app (see "Claude app configuration") and restart the app.
-5. Open a project in PrusaSlicer and ask Claude, for example: "Which settings differ from my preset?"
+```powershell
+uv --version
+```
+
+**3. Download SliceMate:**
+
+```powershell
+curl.exe -L -o "$HOME\Downloads\SliceMate-mcp.mcpb" https://github.com/gitCyrano5623/SliceMate-mcp/raw/main/mcpb/SliceMate-mcp.mcpb
+```
+
+**4. Install it in Claude Desktop.** Quit Claude completely (also in the tray next to the clock) and start it again. Go to Settings > Extensions > Advanced settings > Install Extension and choose the file from your Downloads folder. The first start downloads the dependencies and can take a minute.
+
+**5. Try it.** Open a project in PrusaSlicer and ask Claude: "Which settings differ from my preset?" or "Show me where the seam position is."
+
+**Update SliceMate:** repeat steps 3 and 4. Your files (snapshots, recipes, `prusalink.json` ...) are in the folder `SliceMate` in your user folder and stay there.
+
+If the bundle does not start, use the manual setup and please open an issue. Use either the bundle or the manual setup, not both.
+
+<details>
+<summary><b>Manual setup (without the bundle)</b></summary>
+
+Do steps 1 and 2 first, then:
+
+```powershell
+winget install --id Git.Git -e
+```
+
+Open a **new** PowerShell window:
+
+```powershell
+git clone https://github.com/gitCyrano5623/SliceMate-mcp.git "$HOME\SliceMate-mcp"
+cd "$HOME\SliceMate-mcp"
+uv run slicemate_mcp.py --version
+```
+
+The last command downloads the dependencies the first time and then shows the version. Now add the server to the Claude app (see [Claude app configuration](#claude-app-configuration)) and restart the app.
+
+Update later with:
+
+```powershell
+cd "$HOME\SliceMate-mcp"
+git pull
+```
+
+</details>
 
 The printer connection is optional and off by default. No telemetry. Network access happens only to your own printer / camera when configured, and to Printables.com when you use those tools.
 
