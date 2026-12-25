@@ -1,6 +1,6 @@
-# SliceMate-mcp v2.6.2: Technical Documentation
+# SliceMate-mcp v2.6.3: Technical Documentation
 
-Documents v2.6.2. Sections marked "Added in" or "since" describe the version in which a part was introduced.
+Documents v2.6.3. Sections marked "Added in" or "since" describe the version in which a part was introduced.
 
 ## 1. Overview
 
@@ -8,7 +8,7 @@ SliceMate-mcp (formerly PrusaSlicer Live MCP) is a local Model Context Protocol 
 
 | Item | Value |
 | --- | --- |
-| Version | 2.6.2 |
+| Version | 2.6.3 |
 | Target | PrusaSlicer 2.9.8, FFF printers, Windows 11 26H2 64-bit |
 | Tested on | Prusa CORE One+ profile, PrusaSlicer 2.9.7 and 2.9.8, Windows 11 26H2, monitors at 216 DPI (5K) and 144 DPI. Other setups may work but are untested |
 | Transport | MCP over stdio, started by the Claude desktop app via `uv run` |
@@ -1038,7 +1038,7 @@ Since 1.10.0 the folder also holds `snapshots/` (created by the server on the fi
 
 Retraction: PrusaSlicer has no retraction per height. The two posts are sliced normally, then `set_retractions()` scales every retraction inside a section. A retraction with wipe consists of several `E-` moves; `retraction_events()` groups them with the move that gives the filament back. Start and end G-code and the foot stay as they are. The finished file is measured again: length per section, and the printed filament must be the same as before. Default: seven sections in 0.2 mm steps from one step below the current value, at most 2.5 mm for direct drive.
 
-Shrinkage: an L with 15 mm arms. Long minus short measure cancels the constant error of the walls (`shrinkage_from()`). Every measured face is at least 15 mm high (the slider of a caliper needs about 5 mm above the table), with 25 mm or more free beside the 20 mm blocks. Bottom edges and corners are chamfered. Blocks that do not fit the 15 mm posts by more than 0.08 mm are replaced by the posts. The range assumes +-0.04 mm per reading; a compensation is recommended only if the whole range is above 0. The sliced outline is checked against the targets before the file is kept.
+Shrinkage: an L with 15 mm arms. Long minus short measure cancels the constant error of the walls (`shrinkage_from()`). Every measured face is at least 15 mm high (the slider of a caliper needs about 5 mm above the table), with 25 mm or more free beside the 20 mm blocks. Bottom edges and corners are chamfered. Blocks that do not fit the 15 mm posts by more than 0.08 mm are replaced by the posts. The range assumes +-0.04 mm per reading; a compensation is recommended only if the whole range is above 0. The sliced outline is checked against the targets before the file is kept. Since 2.6.3 the result names a printable measuring plan (`measuring_plan()`, `docs/Shrinkage_Test_Measuring_Plan.pdf`), drawn for the default size of 140 / 120 mm; for other sizes a note gives the targets that differ.
 
 Problem mode: `PROBLEM_TESTS` links a defect to the calibration tests that find the value; `diagnose_print` returns them as `tests`.
 
@@ -1056,6 +1056,7 @@ SliceMate does not call or need it. Claude uses it beside SliceMate for files, p
 
 | Version | Changes |
 | --- | --- |
+| 2.6.3 | Measuring plan (PDF) for the shrinkage test; 89 tools |
 | 2.6.2 | Retraction and shrinkage tests, problem mode; 89 tools |
 | 2.6.1 | Learning mode `show_setting`: frame around a setting; 89 tools |
 | 2.6.0 | Flow calibration with tiles; 88 tools |

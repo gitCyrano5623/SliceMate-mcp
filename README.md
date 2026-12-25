@@ -1,4 +1,4 @@
-# SliceMate-mcp v2.6.2
+# SliceMate-mcp v2.6.3
 
 A local MCP server that lets Claude read and change settings **live in the project currently open in [PrusaSlicer 2.9.8](https://github.com/prusa3d/prusaslicer/releases#release-version_2.9.8)** on Windows. It also switches presets and runs menu commands, with a reference manual for every setting.
 
@@ -54,7 +54,7 @@ The printer connection is optional and off by default. No telemetry. Network acc
 | `manual_builder/` | Scripts that generate the manual from the PrusaSlicer sources | hand |
 | `previews/` | Layer pictures (`gcode_layer_image`) and model pictures (`model_image`) | the server |
 | `screenshots/` | Last screenshot per view and `camera.png` (last camera frame) | the server |
-| `docs/` | Technical documentation (Markdown) | hand |
+| `docs/` | Technical documentation (Markdown), measuring plan of the shrinkage test (PDF) | hand |
 | `mcpb/` | The bundle `SliceMate-mcp.mcpb`, its manifest and `pyproject.toml` | hand |
 
 By default all these files are next to the script. The environment variable `SLICEMATE_DATA` moves the files written by the server and `prusalink.json` to another folder; the bundle sets it to `SliceMate` in your user folder.
@@ -266,6 +266,8 @@ Export any model with your filament and nozzle once, then ask Claude: "Calibrate
 2. You look at the print and tell Claude the height, the line number or the tile that looks best.
 3. The next test is printed with the results so far. You can stop at any time and continue days later.
 4. At the end you see before and after, and get a **new** filament preset. Your existing presets are never changed.
+
+For the shrinkage test, print or open the [measuring plan (PDF)](docs/Shrinkage_Test_Measuring_Plan.pdf): it shows where to put the caliper and has a table for your readings.
 
 If the project was printed with other temperatures or limits than the saved preset, SliceMate says so before the first print; the tests and the new preset use the values of the project. The results are only valid for that filament and that nozzle. Pressure advance is written as one extra line at the end of the filament's start G-code, which works only for the calibrated nozzle; Prusa's own text stays as it is. Restart PrusaSlicer to see the new preset. The value of pressure advance needs a printer that knows `M572` (for example CORE One, MK4 and XL).
 

@@ -11,7 +11,7 @@
 # Copyright (C) 2026 gitCyrano5623
 """
 SYNOPSIS
-    SliceMate-mcp v2.6.2 (formerly PrusaSlicer Live MCP): a slicing assistant for PrusaSlicer, unofficial
+    SliceMate-mcp v2.6.3 (formerly PrusaSlicer Live MCP): a slicing assistant for PrusaSlicer, unofficial
     Reads and writes settings of the project currently open in PrusaSlicer 2.9.x
     (Windows), live, via Win32 messages. No mouse, no keyboard focus, no files.
 
@@ -179,6 +179,7 @@ FILES (same folder; with SLICEMATE_DATA set, all but the program, manual and tes
     manual_builder/           scripts that generate prusaslicer_manual.json from the PrusaSlicer sources
     README.md                 setup, Claude app config, tool list, maintenance, version history
     docs/                     technical documentation (Markdown)
+                              + measuring plan of the shrinkage test (PDF, shown by calibration_build)
 
 CODE MAP (top to bottom; "# ====" = module part, "# ----" = section inside Slicer)
      0. Constants              USER SETTINGS (edit here), files and folders, fixed values and
@@ -454,12 +455,13 @@ CALIB_MARGIN = 0.12
 # folder (used by the MCPB bundle: an update replaces the program folder, never the data folder); only
 # the manual always stays next to the script. Output folders are created on first use. The
 # Slicer class refers to the *_DIR / *_FILE names below as class attributes (tests redirect them).
-VERSION = "2.6.2"
+VERSION = "2.6.3"
 MANUAL_VERSION = "2.9.8"  # PrusaSlicer version the bundled manual was generated from
 APP_DIR = Path(__file__).parent
 DATA_DIR = Path(os.environ["SLICEMATE_DATA"].strip()).expanduser() if os.environ.get("SLICEMATE_DATA", "").strip() else APP_DIR
 INDEX_FILE = DATA_DIR / "settings_index.json"
 MANUAL_FILE = APP_DIR / "prusaslicer_manual.json"
+MEASURING_PLAN = APP_DIR / "docs" / "Shrinkage_Test_Measuring_Plan.pdf"  # for the shrinkage test, drawn for its default size
 
 # Written into settings_index.json on every save, so the file explains itself.
 INDEX_ABOUT = {
@@ -10255,6 +10257,7 @@ def calibration_build(kind, start=None, end=None, step=None, temperature=None, c
         shutil.rmtree(tmp, ignore_errors=True)
     out = {"ok": True, "file": str(dest), **info, "estimates": summ, "read": CALIB_READ[kind],
            "note": "check it with gcode_layer_image, print it like any other G-code; then calibration_read"}
+    out.update(measuring_plan(info))
     if kind == "pressure_lines":
         out["note"] += ". One layer, takes a few minutes including heating"
         out["estimates_note"] = "without the lines, they add about a minute"
@@ -10613,6 +10616,20 @@ def calib_preset_diff(s, preset):
     return out
 
 
+def measuring_plan(info):
+    """Where the printable measuring plan is, for the result of a shrinkage test (info = its step list). Nothing for other
+    tests or when the file is missing."""
+    if info.get("kind") != "shrinkage" or not MEASURING_PLAN.exists():
+        return {}
+    arm, tall = info.get("arm_mm", 140), info.get("tall_mm", 120)
+    out = {"measuring_plan": str(MEASURING_PLAN)}
+    if not tall:
+        out["measuring_plan_note"] = "tell the user: this part has no tall post, leave out 5 to 7 on the plan" + (f"; X and Y long are {arm:g} mm" if arm != 140 else "")
+    elif (arm, tall) != (140, 120):
+        out["measuring_plan_note"] = f"tell the user: the plan shows the default size, here X and Y long are {arm:g} mm and Z long is {tall:g} mm"
+    return out
+
+
 def calib_view(s):
     """State of a session in plain terms: what is done, what comes next and what to do for it."""
     steps = [{"test": st, "status": state, **({"result": s["results"][st]["values"]} if s["results"].get(st, {}).get("values") else {})}
@@ -10624,8 +10641,10 @@ def calib_view(s):
         out["next"] = "all tests done: calibration_finish shows before / after and creates the preset"
     elif nxt in s["tests"]:
         out["next"] = f"print {nxt} (only after the user's OK) and look at it, then calibration_result"
-        out["file"], out["read"] = s["tests"][nxt]["file"], CALIB_READ[json.loads(Path(s["tests"][nxt]["file"] + ".json").read_text(encoding="utf-8"))["kind"]
-                                                                     if Path(s["tests"][nxt]["file"] + ".json").exists() else CALIB_KIND.get(nxt, nxt)]
+        made = Path(s["tests"][nxt]["file"] + ".json")
+        info = json.loads(made.read_text(encoding="utf-8")) if made.exists() else {"kind": CALIB_KIND.get(nxt, nxt)}
+        out["file"], out["read"] = s["tests"][nxt]["file"], CALIB_READ[info["kind"]]
+        out.update(measuring_plan(info))
     else:
         out["next"], out["why"] = f"calibration_cycle(action='build') makes the {nxt} test", CALIB_WHY[nxt]
     if s.get("preset"):

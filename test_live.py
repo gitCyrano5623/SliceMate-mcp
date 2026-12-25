@@ -1,6 +1,6 @@
 """
 SYNOPSIS
-    test_live.py v2.6.2 - test suite for slicemate_mcp.py
+    test_live.py v2.6.3 - test suite for slicemate_mcp.py
 
 WHAT IT TESTS
     Part 1, offline (no PrusaSlicer needed): name matching for OCR text (norm, similar), value
@@ -1419,6 +1419,10 @@ def offline_retraction_shrinkage():
         except ValueError:
             bad += 1
     check("shrinkage: missing values and wrong order refused", bad == 3, bad)
+    plan = [m.measuring_plan({"kind": "shrinkage", "arm_mm": a, "tall_mm": t}) for a, t in ((140, 120), (180, 150), (140, 0))]
+    check("shrinkage: measuring plan is there, other sizes are pointed out", all(m.Path(p["measuring_plan"]).read_bytes()[:4] == b"%PDF" for p in plan)
+          and "measuring_plan_note" not in plan[0] and "180 mm" in plan[1]["measuring_plan_note"] and "5 to 7" in plan[2]["measuring_plan_note"]
+          and m.measuring_plan({"kind": "retraction"}) == {}, plan)
     f = d / "r.gcode"
     m.Path(str(f) + ".json").write_text(json.dumps({"kind": "retraction", "filament": "T", "nozzle_mm": 0.6, "current_retraction": 0.7,
         "steps": [{"tile": i + 1, "value": round(0.5 + 0.2 * i, 1), "z_from": 4 + 4 * i, "z_to": 8 + 4 * i} for i in range(7)]}))

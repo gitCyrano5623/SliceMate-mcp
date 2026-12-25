@@ -4,6 +4,7 @@ Versions follow [semantic versioning](https://semver.org/). Backlog numbers (#nn
 
 | Version | Changes |
 |---|---|
+| 2.6.3 | Printable measuring plan for the shrinkage test (`docs/Shrinkage_Test_Measuring_Plan.pdf`, one A4 page with drawing and table). `calibration_build` and `calibration_cycle` give its location; for other part sizes they name the targets that differ. Also in the bundle. 89 tools |
 | 2.6.2 | Two new calibration tests. `retraction`: two posts, retraction rises section by section, against hairs. `shrinkage`: L-shaped part to measure with a caliper; `calibration_read(values=[...])` gives the shrinkage in XY and Z with its range and recommends a compensation only if it is clearly measured. Both also in the guided calibration (level `complete`, or one single test) and in the new filament preset. Problem mode: `diagnose_print` names the test print that finds the right value; new defects `bulging_corners` and `wrong_dimensions`. README: Windows-MCP as an optional companion. 89 tools |
 | 2.6.1 | Learning mode: `show_setting` ("Where do I find ...?") opens the page of a setting in PrusaSlicer and draws a frame around label, field and unit that blinks for 5 seconds (CLI `show`). It changes no value, never takes the focus, lets clicks through, follows the window and ends when you leave the page. Hidden settings are reported instead of switching the mode. 89 tools |
 | 2.6.0 | Flow calibration with tiles: up to 9 numbered solid tiles with different extrusion multipliers, read by their top surface and thickness. 88 tools |
