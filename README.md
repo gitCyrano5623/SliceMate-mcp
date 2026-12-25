@@ -6,7 +6,7 @@ A local MCP server that lets Claude read and change settings **live in the proje
 - The real mouse and keyboard focus are never touched.
 - Every change is read back. Greyed-out and G-code fields are refused. PrusaSlicer dialogs are never answered by the MCP.
 
-Tested with PrusaSlicer 2.9.7 and 2.9.8 (FFF, Prusa CORE One+) on Windows 11, on monitors with 144 and 216 DPI. Other printers and Windows setups are untested.
+Tested with PrusaSlicer 2.9.8 (English) & Prusa CORE One+ Gen2 on Windows 11, on monitors with 144 and 216 DPI. Other printers and Windows setups are untested.
 
 **PrusaSlicer must be set to English** (Configuration > Language). SliceMate finds buttons and settings by their English texts; in another language it stops with a clear message.
 
