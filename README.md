@@ -393,6 +393,8 @@ A big thank you to everyone behind the projects below for the effort they put in
 
 The features listed are the ideas these projects inspired.
 
+**AI contributor:** [Claude](https://github.com/claude) (Anthropic), models "Opus" and "Fable"
+
 ## License
 
 [GNU AGPL v3](LICENSE) or later. Copyright (C) 2026 gitCyrano5623.
