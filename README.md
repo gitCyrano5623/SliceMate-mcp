@@ -12,35 +12,31 @@ Tested with PrusaSlicer 2.9.7 and 2.9.8 (FFF, Prusa CORE One+) on Windows 11, on
 
 ## How to install
 
-**1. Install or update the programs.** Start an elevated shell: press Win+X, choose **Terminal (Admin)** and confirm the prompt. PrusaSlicer needs admin rights because it installs to `C:\Program Files`. Close PrusaSlicer, then run (the same in CMD and PowerShell):
+Install everything from an **elevated Command Prompt (CMD)**: press the Windows key, type `cmd`, press **Ctrl+Shift+Enter** and confirm with Yes. The title bar must say "Administrator". Use your own Windows account; it needs admin rights.
 
-```powershell
+**1. Install or update the programs.** Close PrusaSlicer, then run these commands one after the other:
+
+```bat
 winget install --id Prusa3D.PrusaSlicer -e
 winget install --id astral-sh.uv -e
 winget install --id Anthropic.Claude -e
 ```
 
-Already installed? The same commands update them. Leave out the last one if your Claude app comes from the Microsoft Store. If you had to enter a different admin account, run the uv and Claude lines in a normal window instead, so that they are installed for you.
+Already installed? The same commands update them. Leave out the last one if your Claude app comes from the Microsoft Store. You don't need to install Python: [uv](https://docs.astral.sh/uv/) uses the one you have or downloads a suitable version.
 
-You don't need to install Python: [uv](https://docs.astral.sh/uv/) uses the one you have or downloads a suitable version.
+**2. Check uv.** Close the window and open a new elevated Command Prompt, so that Windows finds uv:
 
-**2. Check uv.** Close the elevated shell. Open a **new, normal** terminal window and run:
-
-```powershell
+```bat
 uv --version
 ```
 
-**3. Download SliceMate.** In PowerShell:
-
-```powershell
-curl.exe -L -o "$HOME\Downloads\SliceMate-mcp.mcpb" https://github.com/gitCyrano5623/SliceMate-mcp/raw/main/mcpb/SliceMate-mcp.mcpb
-```
-
-Or in CMD:
+**3. Download SliceMate:**
 
 ```bat
 curl.exe -L -o "%USERPROFILE%\Downloads\SliceMate-mcp.mcpb" https://github.com/gitCyrano5623/SliceMate-mcp/raw/main/mcpb/SliceMate-mcp.mcpb
 ```
+
+You can close the Command Prompt now. Start Claude and PrusaSlicer as usual, not as administrator.
 
 **4. Install it in Claude Desktop.** Quit Claude completely (also in the tray next to the clock) and start it again. Go to Settings > Extensions > Advanced settings > Install Extension and choose the file from your Downloads folder. The first start downloads the dependencies and can take a minute.
 
@@ -53,17 +49,17 @@ If the bundle does not start, use the manual setup and please open an issue. Use
 <details>
 <summary><b>Manual setup (without the bundle)</b></summary>
 
-Do steps 1 and 2 first. Git also needs the elevated shell:
+Do steps 1 and 2 first. Then, in the elevated Command Prompt:
 
-```powershell
+```bat
 winget install --id Git.Git -e
 ```
 
-Then open a **new, normal** PowerShell window:
+Close the window and open a new elevated Command Prompt:
 
-```powershell
-git clone https://github.com/gitCyrano5623/SliceMate-mcp.git "$HOME\SliceMate-mcp"
-cd "$HOME\SliceMate-mcp"
+```bat
+git clone https://github.com/gitCyrano5623/SliceMate-mcp.git "%USERPROFILE%\SliceMate-mcp"
+cd /d "%USERPROFILE%\SliceMate-mcp"
 uv run slicemate_mcp.py --version
 ```
 
@@ -71,8 +67,8 @@ The last command downloads the dependencies the first time and then shows the ve
 
 Update later with:
 
-```powershell
-cd "$HOME\SliceMate-mcp"
+```bat
+cd /d "%USERPROFILE%\SliceMate-mcp"
 git pull
 ```
 
