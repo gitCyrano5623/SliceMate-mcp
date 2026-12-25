@@ -479,6 +479,9 @@ A big thank you to everyone behind the projects below for the effort they put in
 - [PrusaSlicerMCP](https://github.com/Printerials/PrusaSlicerMCP) (Printerials): cutting and splitting, spool tracking, filament presets
 - [PrusaSlicer](https://github.com/prusa3d/PrusaSlicer) (Prusa Research and contributors): the slicer itself, and the built-in MCP server of the 3.0 beta, which inspired painting and project editing
 - printables-cli-api (GhostTypes): helped with the Printables queries
+- [OrcaSlicer](https://www.orcaslicer.com/) (OrcaSlicer team and contributors): its built-in calibration tests were the model for SliceMate's tests for temperature, max flow, pressure advance, flow and retraction
+- [orca-filament-calibrator](https://github.com/tecnologer/orca-filament-calibrator) (tecnologer): the idea of a guided calibration per filament that computes the values from your readings and writes them into a filament preset
+- [PrusaPATuner](https://github.com/CNCKitchen/PrusaPATuner) (CNC Kitchen, Stefan Hermann): measures pressure advance and max volumetric flow with the load cell of the printer. It is a separate tool and not part of SliceMate. In combination with [Windows-MCP](#recommended-companion-windows-mcp-optional), it will significantly simplify the pressure advance and max volumetric flow calibration
 
 The features listed are the ideas these projects inspired.
 
