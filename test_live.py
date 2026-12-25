@@ -1,6 +1,6 @@
 """
 SYNOPSIS
-    test_live.py v2.4.0 - test suite for slicemate_mcp.py
+    test_live.py v2.6.2 - test suite for slicemate_mcp.py
 
 WHAT IT TESTS
     Part 1, offline (no PrusaSlicer needed): name matching for OCR text (norm, similar), value
@@ -140,6 +140,7 @@ def offline():
     run("camera offline", offline_camera)
     run("gcode risk synthetic", offline_risk)
     run("manual", offline_manual)
+    run("learning mode", offline_show)
     run("transform plan", offline_transform)
     run("toolpath metrics synthetic", offline_metrics)
     run("snapshot cache plan", offline_snapcache)
@@ -163,6 +164,11 @@ def offline():
     run("filament preset offline", offline_filament_preset)
     run("restore offline", offline_restore)
     run("calibration offline", offline_calibration)
+    run("pressure lines offline", offline_pressure_lines)
+    run("flow tiles offline", offline_flow_tiles)
+    run("retraction and shrinkage offline", offline_retraction_shrinkage)
+    run("calibration session offline", offline_calib_session)
+    run("calibration finish offline", offline_calib_finish)
     run("series offline", offline_series)
     run("project open offline", offline_project_open)
     run("cost offline", offline_cost)
@@ -1274,6 +1280,27 @@ def offline_calibration():
     t = [ln for ln in open(dst2) if ln.startswith("M104")]
     check("calibration: one M104 per temperature step", [x.split()[1] for x in t] == ["S215", "S230", "S225", "S220"]
           and [g[0] for g in m.measure_steps(dst2, [(4, 8, 0), (8, 12, 0), (12, 16, 0)], "temperature", area)] == [230, 225, 220], t)
+    mesh, top = m.pressure_tower(13, 5)
+    st = m.mesh_stats(mesh)
+    check("calibration: pressure advance tower closed, 90.8 x 50.8 x 69 mm", st["watertight"] and top == 69 and st["size_mm"] == [90.8, 50.8, 69.0], st)
+    pa, raw = [(4, 8, 0.0), (8, 12, 0.005), (12, 16, 0.0125)], open(src).read()
+    for name, end, want in (("own value set again", "", "M572 S0.032"), ("reset of the end G-code kept", "M572 S0 ; off\n", "M572 S0")):
+        s2, d2 = os.path.join(d, name[:3] + "_raw.gcode"), os.path.join(d, name[:3] + ".gcode")
+        open(s2, "w").write("M572 S0.032\n" + raw + end + "; filament used [mm] = 1\n")
+        m.rewrite_steps(s2, d2, pa, "pressure_advance", area)
+        t = [" ".join(x.split(";")[0].split()) for x in open(d2) if x.startswith("M572")]
+        check(f"calibration: one M572 per pressure advance step, {name}", t == ["M572 S0.032", "M572 S0", "M572 S0.005", "M572 S0.0125", want]
+              and [g[0] for g in m.measure_steps(d2, pa, "pressure_advance", area)] == [0, 0.005, 0.0125], t)
+    ln = open(d2).read().split("\n")
+    k = next(i for i, x in enumerate(ln) if x == ";Z:10.0")
+    open(d2, "w").write("\n".join(ln[:k + 2] + ["M572 S0.09"] + ln[k + 2:]))
+    check("calibration: a foreign M572 inside a step is found by the self-check", m.measure_steps(d2, pa, "pressure_advance", area)[1][0] is None)
+    open(d2 + ".json", "w").write(json.dumps({"kind": "pressure_advance", "filament": "x", "nozzle_mm": 0.6, "test_temperature": 225,
+                                              "steps": [{"value": v_, "z_from": 4 + 5 * i, "z_to": 9 + 5 * i} for i, v_ in enumerate((0.02, 0.025, 0.03))]}))
+    q = [m.calibration_read(d2, z) for z in (6, 10, 19)]
+    check("calibration: pressure advance read, finer / higher next test", [x["pressure_advance"] for x in q] == [0.02, 0.025, 0.03]
+          and q[1]["next_test"] == {"start": 0.02, "end": 0.03, "step": 0.001} and q[2]["next_test"]["start"] == 0.03
+          and q[1]["start_filament_gcode"] == "M572 S0.025" and q[1]["settings"] == {}, q)
     js = {"kind": "max_flow", "filament": "x", "nozzle_mm": 0.6, "test_temperature": 225,
           "steps": [{"value": val, "z_from": lo, "z_to": hi} for lo, hi, val in bands]}
     open(dst + ".json", "w").write(json.dumps(js))
@@ -1290,6 +1317,313 @@ def offline_calibration():
         except (ValueError, FileNotFoundError):
             bad += 1
     check("calibration: impossible requests refused", bad == 5, bad)
+
+
+def offline_pressure_lines():
+    """Line test: frame mesh, block between the last layer and the end G-code, measured again, wrong
+    values found, digits complete, reading by the printed number."""
+    import json, math, os, tempfile
+    d, area = tempfile.mkdtemp(), math.pi * (1.75 / 2) ** 2
+    st = m.mesh_stats(m.frame(107, 90, 1.8, 0.2))
+    check("pressure lines: frame closed, right size and volume", st["watertight"] and st["size_mm"] == [107.0, 90.0, 0.2] and abs(st["volume_mm3"] - 139.2) < 0.2, st)
+    vals = [0.01, 0.018, 0.105]
+    block, rows = m.pressure_lines(vals, 125, 110, 0.2, 0.1274, 0.053, 125, 2500, 0.7, (200, 40, 25))
+    src, dst = os.path.join(d, "raw.gcode"), os.path.join(d, "x.gcode")
+    head = ["G90", "M83", "M572 S0.019 ; PA", ";LAYER_CHANGE", ";Z:0.2", ";TYPE:Perimeter", "G1 X80 Y80 F6000", "G1 X160 Y80 E4.24 F2700", "G1 E-.7 F2400"]
+    for name, end, want in (("end G-code resets", [";TYPE:Custom", "M104 S0", "M572 S0 ; reset"], "M572 S0"), ("own value set again", [";TYPE:Custom", "M104 S0"], "M572 S0.019")):
+        open(src, "w").write("\n".join(head + end) + "\n")
+        m.insert_lines(src, dst, block)
+        t = open(dst).read().splitlines()
+        got = m.measure_lines(dst, rows, area)
+        pa = [ln.split(" ;")[0] for ln in t if ln.startswith("M572")]
+        check(f"pressure lines: values, speeds and amount measured, {name}", [g[0] for g in got] == vals and pa[-1] == want
+              and all([p[:2] for p in g[1]] == [(20, 20), (40, 125), (20, 20)] and abs(p[2] - 0.1275) < 0.001 for g in got for p in g[1])
+              and t[:9] == head and t.index("M104 S0") > t.index("M572 S0.105 ; SliceMate line 105"), (got, pa))
+    e = [x for x in t if x.startswith("G1 E")]
+    check("pressure lines: every stroke starts and ends retracted", len(e) % 2 == 1 and all(a == "G1 E0.7 F1500" and b == "G1 E-0.7 F2400" for a, b in zip(e[1::2], e[2::2])), e[:5])
+    open(dst, "w").write("\n".join(t).replace("M572 S0.018 ; SliceMate line 18", "M572 S0.02").replace("E2.12000 F7500", "E1.9 F7500", 1))
+    bad = m.measure_lines(dst, rows, area)
+    check("pressure lines: wrong value or amount is noticed", bad[1][0] == 0.02 and bad[0][1][1][2] < 0.12, bad)
+    check("pressure lines: all digits inside their box", set(m.CALIB_DIGITS) == set("0123456789") and all(0 <= c <= 1 for g in m.CALIB_DIGITS.values() for ln in g for p in ln for c in p))
+    open(dst + ".json", "w").write(json.dumps({"kind": "pressure_lines", "filament": "x", "nozzle_mm": 0.6, "steps": [{"value": v, "tile": round(v * 1000)} for v in vals]}))
+    q, r_ = m.calibration_read(dst, tile=18), m.calibration_read(dst, tile=105)
+    try:
+        m.calibration_read(dst, z=12)
+        no = False
+    except ValueError:
+        no = True
+    check("pressure lines: read by the printed number, last line -> repeat with higher values", q["pressure_advance"] == 0.018 and r_.get("repeat") and no
+          and m.CALIB_KIND["pressure_advance"] in m.CALIB_READ, (q, r_))
+
+
+def offline_flow_tiles():
+    """Flow tiles: only the extruded amount of the tiles changes, from the second layer on; measured again."""
+    import os, tempfile
+    d = tempfile.mkdtemp()
+    src, dst = os.path.join(d, "a.gcode"), os.path.join(d, "b.gcode")
+    lines = ["G90", "M83", "G1 X5 Y5 F3000", "G1 X200 E9 ; purge"]
+    for n in (1, 2, 3):
+        lines += [";LAYER_CHANGE", f";Z:{n * 0.2:.1f}", ";TYPE:Solid infill"]
+        for x in (10, 50):
+            lines += [f"G1 X{x} Y10 F9000", "G1 E.7 F2400", f"G1 X{x + 20} Y10 E1.5 F3000 ; E9", f"G3 X{x + 20} Y20 I0 J5 E.5", f"G1 X{x} Y20 E-.2", "G1 E-.5 F2400"]
+        lines += ["G1 X100 Y100 F9000", "G1 X120 Y100 E1"]
+    open(src, "w").write("\n".join(lines) + "\n")
+    boxes = [(9, 9, 31, 31), (49, 9, 71, 31)]
+    m.scale_tiles(src, dst, boxes, [0.94, 1.02])
+    a, b = open(src).read().splitlines(), open(dst).read().splitlines()
+    ch = [(x, y) for x, y in zip(a, b) if x != y]
+    got = [m.measure_tiles(f, boxes) for f in (src, dst)]
+    check("flow tiles: amount scaled per tile, first layer the same", [[round(v, 4) for v in t] for t in got[1]] == [[2.0, 3.76], [2.0, 4.08]]
+          and got[0] == [[2.0, 4.0], [2.0, 4.0]], got)
+    check("flow tiles: only extruding moves inside the tiles change", len(a) == len(b) and len(ch) == 8
+          and set(ch) == {("G1 X30 Y10 E1.5 F3000 ; E9", "G1 X30 Y10 E1.41000 F3000 ; E9"), ("G3 X30 Y20 I0 J5 E.5", "G3 X30 Y20 I0 J5 E0.47000"),
+                          ("G1 X70 Y10 E1.5 F3000 ; E9", "G1 X70 Y10 E1.53000 F3000 ; E9"), ("G3 X70 Y20 I0 J5 E.5", "G3 X70 Y20 I0 J5 E0.51000")}, ch)
+
+
+def offline_retraction_shrinkage():
+    """Retraction sections: only the retractions change, wipe parts included, start and end G-code stay. Shrinkage:
+    closed bodies, the maths from caliper values, wrong input. Reading and problem mode."""
+    import json, tempfile
+    d = m.Path(tempfile.mkdtemp())
+    src, dst = d / "a.gcode", d / "b.gcode"
+    layer = lambda z: [f";Z:{z:g}", ";TYPE:External perimeter", "G1 X20 Y0 E1.5", "G1 E-.56 F2400", ";WIPE_START", "G1 X19 Y0 E-.1", "G2 X18 Y1 I0 J1 E-.04",
+                       ";WIPE_END", "G1 X50 Y0 F9000", "G1 E.72 F2400", "G1 X70 Y0 E1.5 ; E-9"]
+    src.write_text("\n".join(["M83", "G1 E-2 F2400", "G1 E2 F2400", *layer(3), *layer(5), *layer(9), "G1 E-.7 F2400", ";TYPE:Custom", "G1 E-3 F2400"]))
+    bands = [(4, 8, 0.5), (8, 12, 1.4)]
+    m.set_retractions(src, dst, bands)
+    a, b = src.read_text().split("\n"), dst.read_text().split("\n")
+    ch = [(x, y) for x, y in zip(a, b) if x != y]
+    check("retraction: every section gets its length, wipe included", m.measure_retractions(src, bands) == [(0.7, 1), (0.7, 2)]
+          and m.measure_retractions(dst, bands) == [(0.5, 1), (1.4, 2)], m.measure_retractions(dst, bands))
+    check("retraction: only retractions change, extra amount kept, start / foot / end untouched", len(ch) == 9 and b[:14] == a[:14] and b[-1] == a[-1]
+          and ("G1 E.72 F2400", "G1 E0.52000 F2400") in ch and ("G2 X18 Y1 I0 J1 E-.04", "G2 X18 Y1 I0 J1 E-0.08000") in ch, ch)
+    for nm, tris in (("posts", m.retraction_posts(7, 4)[0]), ("L with tall post", m.shrinkage_part()[0]), ("flat L", m.shrinkage_part(140, 0)[0])):
+        edges = {}
+        for t in tris:
+            q = [tuple(round(v, 5) for v in p) for p in t]
+            for i in range(3):
+                e = (q[i], q[(i + 1) % 3])
+                edges[e] = edges.get(e, 0) + 1
+        check(f"calibration mesh: {nm} is closed, no edge used twice", all(n == 1 and edges.get(e[::-1]) == 1 for e, n in edges.items()))
+    rows, st, notes = m.shrinkage_from([139.95, 20.12, 139.87, 20.14, 119.82, 19.97, 19.97, 14.97, 14.955], 140, 120)  # real part, 2026-12-25
+    check("shrinkage: block that does not fit is replaced by the post, XY not proven, Z is", st == {"filament_shrinkage_compensation_xy": "0%",
+          "filament_shrinkage_compensation_z": "0.15%"} and rows[0]["shrinkage_pct"] == 0.04 and len(notes) == 2, (rows, st, notes))
+    rows, st, notes = m.shrinkage_from(["139,60", 19.97, 139.62, 19.96], 140, 0)
+    check("shrinkage: four values without the tall post, decimal comma", st == {"filament_shrinkage_compensation_xy": "0.3%"} and not notes, (rows, st))
+    st = m.shrinkage_from([140.1, 20, 140.1, 20, 120.1, 20.0], 140, 120)[1]
+    check("shrinkage: part larger than the model = no compensation", set(st.values()) == {"0%"}, st)
+    bad = 0
+    for v, tall in (([139.9, 20], 120), ([20, 139.9, 139.9, 20], 0), ([139.9, 20, 139.9, 20], 120)):
+        try:
+            m.shrinkage_from(v, 140, tall)
+        except ValueError:
+            bad += 1
+    check("shrinkage: missing values and wrong order refused", bad == 3, bad)
+    f = d / "r.gcode"
+    m.Path(str(f) + ".json").write_text(json.dumps({"kind": "retraction", "filament": "T", "nozzle_mm": 0.6, "current_retraction": 0.7,
+        "steps": [{"tile": i + 1, "value": round(0.5 + 0.2 * i, 1), "z_from": 4 + 4 * i, "z_to": 8 + 4 * i} for i in range(7)]}))
+    one, by_z, none = m.calibration_read(f, tile=3), m.calibration_read(f, z=15), m.calibration_read(f, tile=0)
+    check("retraction: read by section or height; 0 = not the reason", one["settings"] == by_z["settings"] == {"filament_retract_length": "0.9"}
+          and none["ok"] and none["settings"] == {} and "Dry" in none["note"], (one, by_z, none))
+    got = {w: [t["test"] for t in m.diagnose_defect(w).get("tests", [])][:1] for w in ("I have hairs", "f\u00e4den", "corners bulge", "does not fit", "ringing")}
+    check("problem mode: a defect names the test that helps", got == {"I have hairs": ["retraction"], "f\u00e4den": ["retraction"], "corners bulge": ["pressure_advance"],
+          "does not fit": ["flow"], "ringing": []}, got)
+    check("problem mode: every named test exists", all(k in m.DEFECTS and t in m.CALIB_LEVELS for k, ts in m.PROBLEM_TESTS.items() for t, _ in ts))
+
+
+def offline_calib_session():
+    """Calibration session: order, results carried into later tests, resume from the file, outdated
+    steps, repeated / finer pressure advance test, skipping, restart (tests are simulated, no slicing)."""
+    import json, tempfile
+    d = m.Path(tempfile.mkdtemp())
+    old, calls = (m.CALIB_DIR, m.calibration_build, m.CALIB_KIND), []
+    m.CALIB_DIR, m.CALIB_KIND = d / "calibration", {"pressure_advance_fine": "pressure_advance", "flow": "flow_tiles", "flow_fine": "flow_tiles"}  # tower readings (heights) for every step
+    cfg = d / "base.ini"
+    cfg.write_text('filament_settings_id = "Test PLA"\nnozzle_diameter = 0.6\nnozzle_high_flow = 1\ntemperature = 215\n'
+                   'filament_max_volumetric_speed = 24\nextrusion_multiplier = 1\nstart_filament_gcode = "{if nozzle_diameter[0]==0.4}M572 S0.036{else}M572 S0.02{endif}"\n')
+
+    def fake(kind, start=None, end=None, step=None, config=None, found=None, **kw):
+        calls.append((kind, dict(found or {}), start, end, step))
+        f = m.CALIB_DIR / f"{kind}_{len(calls)}.gcode"
+        if kind == "flow_tiles":
+            now = (found or {}).get("extrusion_multiplier", 1)
+            steps = [{"tile": i, "value": v, "extrusion_multiplier": round(now * (1 + v / 100), 4)} for i, v in enumerate(m._steps(start or -6, end or 6, step or 2, kind), 1)]
+            m.Path(str(f) + ".json").write_text(json.dumps({"kind": kind, "filament": "Test PLA", "nozzle_mm": 0.6, "steps": steps}))
+            return {"ok": True, "file": str(f)}
+        vals = {"temperature": [230, 225, 220, 215], "max_flow": [15, 20, 25, 30], "ironing": []}.get(kind)
+        vals = m._steps(start or 0, end or 0.06, step or 0.005, kind) if vals is None else vals
+        steps = [{"value": v, "z_from": 4 + 5 * i, "z_to": 9 + 5 * i} for i, v in enumerate(vals)] or \
+            [{"tile": i, "ironing_speed": 30 * i, "ironing_flowrate": 10} for i in (1, 2)]
+        m.Path(str(f) + ".json").write_text(json.dumps({"kind": kind, "filament": "Test PLA", "nozzle_mm": 0.6, "steps": steps}))
+        return {"ok": True, "file": str(f)}
+    try:
+        m.calibration_build = fake
+        s = m.calib_session_start("thorough", str(cfg))
+        cfg.unlink()  # the session has its own copy of the settings
+        check("calib session: file per filament and nozzle, own settings copy, old values", m.calib_session_file("Test PLA", 0.6, True).exists()
+              and s["config"] != str(cfg) and m.read_config_file(s["config"])[0]["temperature"] == "215"
+              and s["before"] == {"temperature": "215", "filament_max_volumetric_speed": "24", "extrusion_multiplier": "1", "pressure_advance": 0.02}, s)
+        check("calib session: nothing to read yet", not m.calib_session_read(s, 10)["ok"] and m.calib_next(s) == "temperature")
+        m.calib_session_build(s)
+        q = m.calib_session_read(s, 12)
+        s = m.calib_sessions()[0]  # as after a restart of the server
+        m.calib_session_build(s)
+        q2 = m.calib_session_read(s, 20)
+        check("calib session: temperature, then max flow with it, after reloading the file", q["next"] == "max_flow" and q2["next"] == "pressure_advance"
+              and calls[1][:2] == ("max_flow", {"temperature": 225.0}) and m.calib_found(s) == {"temperature": 225.0, "filament_max_volumetric_speed": 22.0}, (calls, m.calib_found(s)))
+        m.calib_session_build(s)
+        q = m.calib_session_read(s, 69)
+        m.calib_session_build(s)
+        check("calib session: best value at the end of the range -> higher test, nothing stored", q["stored"] is False and calls[3][2:] == (0.06, 0.1, 0.005)
+              and m.calib_next(s) == "pressure_advance", (q, calls[-1]))
+        m.calib_session_build(s, start=0, end=0.06, step=0.005)
+        q = m.calib_session_read(s, 31)
+        m.calib_session_build(s)
+        q2 = m.calib_session_read(s, 20)
+        check("calib session: finer test around the first value, its result counts", q["next"] == "pressure_advance_fine" and calls[-1][2:] == (0.02, 0.03, 0.001)
+              and calls[-1][1]["pressure_advance"] == 0.025 and m.calib_found(s)["pressure_advance"] == 0.023, (calls[-1], m.calib_found(s)))
+        m.calib_session_build(s)
+        q = m.calib_session_read(s, tile=7)
+        m.calib_session_build(s)
+        check("calib session: best flow tile at the end of the range -> next test goes on there", q["stored"] is False and calls[-1][2:] == (6, 18, 2), (q, calls[-1]))
+        m.calib_session_build(s, start=-6, end=6, step=2)
+        q = m.calib_session_read(s, tile=2)
+        m.calib_session_build(s)
+        q2 = m.calib_session_read(s, tile=5)
+        check("calib session: flow, then fine tiles around it; the last multiplier counts", q["next"] == "flow_fine" and "check pressure advance" in q["note"]
+              and calls[-1][1]["extrusion_multiplier"] == 0.96 and calls[-1][2:] == (-1.5, 1.5, 0.5) and m.calib_found(s)["extrusion_multiplier"] == 0.9648, (q, q2, calls[-1]))
+        m.calib_session_build(s)
+        q = m.calib_session_read(s, tile=2)
+        check("calib session: complete", q["next"] is None and calls[-1][1]["pressure_advance"] == 0.023 and not m.calib_session_build(s)["ok"], m.calib_steps(s))
+        m.calib_session_build(s, "temperature")
+        same = m.calib_session_read(s, 12, test="temperature")
+        m.calib_session_build(s, "temperature")
+        q = m.calib_session_read(s, 17, test="temperature")
+        check("calib session: new temperature makes the later results outdated, the same one does not", same["outdated"] == []
+              and q["outdated"] == ["max_flow", "pressure_advance", "pressure_advance_fine", "flow", "flow_fine", "ironing"] and m.calib_found(s) == {"temperature": 220.0}
+              and q["next"] == "max_flow", (same, q))
+        m.calib_session_skip(s)
+        q = m.calib_session_skip(s)
+        check("calib session: skipping pressure advance skips the finer test too", q["next"] == "flow", m.calib_steps(s))
+        q = m.calib_session_skip(s)
+        check("calib session: skipping flow skips the finer tiles too", q["next"] == "ironing", m.calib_steps(s))
+        again = m.calib_session_start("standard", s["config"])
+        new = m.calib_session_start("standard", s["config"], restart=True)
+        check("calib session: continued with another level; restart keeps the old file", again["results"] and m.calib_next(again) is None
+              and new["results"] == {} and len(list((m.CALIB_DIR / "sessions").glob("*.old"))) == 1 and len(m.calib_sessions()) == 1, again)
+        g = d / "x.gcode"
+        for top, want in (("M572 S0.02\n", ["M572 S0.03"]), ("", ["M572 S0.03", "M572 S0"])):
+            g.write_text("G28\n" + top + ";LAYER_CHANGE\n;Z:0.2\nG1 X1 E1\n; filament used [mm] = 1\n")
+            m.set_pressure_advance(g, 0.03)
+            got = [ln.split(" ;")[0] for ln in g.read_text().splitlines() if ln.startswith("M572")]
+            check(f"calib session: pressure advance result printed with, file {'with' if top else 'without'} own M572",
+                  got == want and m.active_pressure_advance(g, {}) == 0.03, got)
+        bad = 0
+        for fn in (lambda: m.calib_session_start("fast", new["config"]), lambda: m.calib_session_build(new, "colour"), lambda: m.calib_session_skip(new, "ironing")):
+            try:
+                fn()
+            except ValueError:
+                bad += 1
+        m.calib_session_file("Test PLA", 0.6, True).write_text("{broken")
+        try:
+            m.calib_sessions()
+        except ValueError as e:
+            bad += "damaged" in str(e)
+        check("calib session: wrong names refused, damaged file reported", bad == 4, bad)
+    finally:
+        m.CALIB_DIR, m.calibration_build, m.CALIB_KIND = old
+
+
+def offline_calib_finish():
+    """Guided calibration tools: status texts, session choice, start G-code line, before / after, new preset
+    only with confirm and only after a good control print (slicing and PrusaSlicer's CLI are simulated)."""
+    import json, os, tempfile
+    d = m.Path(tempfile.mkdtemp())
+    hf, plain = m.add_pressure_advance('"M572 S{if nozzle_diameter[0]==0.6}0.018{else}0{endif} ; x\\n\\nM142 S36"', 0.023, 0.6, True)[0], \
+        m.add_pressure_advance("M572 S0", 0.02, 0.4)[0]
+    line = "{if nozzle_diameter[filament_extruder_id]==0.6 and nozzle_high_flow[filament_extruder_id]}M572 S0.023{endif} ; SliceMate calibration"
+    check("calib finish: own line at the end, the preset's text stays", hf == '"M572 S{if nozzle_diameter[0]==0.6}0.018{else}0{endif} ; x\\n\\nM142 S36\\n' + line + '"'
+          and plain == '"M572 S0\\n{if nozzle_diameter[filament_extruder_id]==0.4}M572 S0.02{endif} ; SliceMate calibration"', (hf, plain))
+    again = m.add_pressure_advance(hf, 0.03, 0.6, True)[0]
+    other = m.add_pressure_advance(hf, 0.04, 0.4, False)[0]
+    check("calib finish: same nozzle replaced, another nozzle added, empty start G-code", again == hf.replace("S0.023{", "S0.03{")
+          and other.count("SliceMate") == 2 and "==0.4 and !nozzle_high_flow" in other and m.add_pressure_advance('""', 0.02, 0.4)[0].startswith('"{if'), (again, other))
+    prusa = ('"{if printer_notes!~/.*(MK4IS|COREONE).*/}\\nM900 K{if nozzle_diameter[filament_extruder_id]==0.6}0.03{else}0{endif}\\n{else}\\nM572 S'
+             '{if nozzle_diameter[filament_extruder_id]==0.4}0.03{elsif nozzle_diameter[filament_extruder_id]==0.6}0.019{else}0{endif} ; PA\\n{endif}\\nM142 S36"')
+    pa = lambda g, noz, hf_="1": m.active_pressure_advance("x.ini", {"start_filament_gcode": g, "nozzle_diameter": noz, "nozzle_high_flow": hf_})
+    cal = m.add_pressure_advance(prusa, 0.023, 0.6, True)[0]
+    got = [pa(prusa, "0.4"), pa(prusa, "0.6"), pa(prusa, "0.8"), pa(cal, "0.6"), pa(cal, "0.6", "0"), pa(cal, "0.4"), pa('"M572 S0.02 ; x"', "0.4"), pa('"M1"', "0.4")]
+    check("calib tools: current pressure advance read from the preset text", got == [0.03, 0.019, 0, 0.023, 0.019, 0.03, 0.02, None], got)
+    got = [m.pressure_range(*x) for x in ((0.4,), (0.6, 0.019), (0.25, 0.1), (0.8,), (0.4, 0.09))]
+    check("calib tools: pressure advance range fits the nozzle, wider for a high current value", got == [(0, 0.06, 0.005), (0, 0.039, 0.003), (0, 0.18, 0.015),
+          (0, 0.026, 0.002), (0, 0.182, 0.014)] and all(len(m._steps(*x, "x")) in (13, 14) for x in got), got)
+    for sub in ("vendor", "filament"):
+        (d / "ps" / sub).mkdir(parents=True)
+    mine = d / "ps" / "filament" / "Test PLA.ini"
+    text = ('filament_notes = "old\\nnote"\nfilament_type = PLA\ninherits = \ntemperature = 215\nfirst_layer_temperature = 220\n'
+            'filament_max_volumetric_speed = 24\nstart_filament_gcode = "M572 S0.02"\n')
+    mine.write_text(text)
+    cfg = d / "base.ini"
+    cfg.write_text(text + 'filament_settings_id = "Test PLA"\nnozzle_diameter = 0.6\nnozzle_high_flow = 1\n')
+    keep = (m.CALIB_DIR, m.calibration_build, m.validate_ini, m.calib_control, m.CALIB_KIND)
+    m.CALIB_KIND = {}
+    m.CALIB_DIR, seen, good = d / "calibration", [], [True]
+    m.validate_ini = lambda p, e=None, **k: {"ok": True, "checked": len(e)}
+
+    def build(kind, config=None, found=None, **kw):
+        f = m.CALIB_DIR / f"{kind}.gcode"
+        steps = [{"value": v, "z_from": 4 + 5 * i, "z_to": 9 + 5 * i} for i, v in enumerate([225, 220, 215] if kind == "temperature" else [0.02, 0.022, 0.024])]
+        m.Path(str(f) + ".json").write_text(json.dumps({"kind": kind, "filament": "Test PLA", "nozzle_mm": 0.6, "steps": steps}))
+        return {"ok": True, "file": str(f)}
+    m.calibration_build = build
+    m.calib_control = lambda s, new, want: seen.append((new["start_filament_gcode"], want)) or {"ok": good[0], "error": "x", "control_print": "c.gcode"}
+    try:
+        v0 = m.calibration_cycle()
+        v1 = m.calibration_cycle("start", "quick", str(cfg), base_dir=str(d / "ps"))
+        v2 = m.calibration_cycle("build")
+        v3 = m.calibration_result(z=12)
+        check("calib tools: status without a session, start, build with reading help, result", v0["sessions"] == [] and v1["nozzle"] == "0.6 mm high flow"
+              and "why" in v1 and "file" in v2["session"] and "read" in v2["session"] and v3["session"]["progress"] == "1 of 2", (v0, v1, v2, v3))
+        kw = {"base_dir": str(d / "ps")}
+        early = m.calibration_finish(**kw)
+        m.calibration_cycle("build")
+        m.calibration_result(z=12)
+        plan = m.calibration_finish(**kw)
+        check("calib tools: finish is only a plan, unfinished tests named", "pressure_advance" in early["warning"] and plan["needs_confirmation"] and "warning" not in plan
+              and plan["name"] == "Test PLA calibrated 0.6 HF" and not seen and len(list((d / "ps" / "filament").iterdir())) == 1
+              and [(x["before"], x["after"]) for x in plan["results"]] == [(215.0, 220.0), (24.0, "unchanged"), (None, "unchanged"), (0.02, 0.022)], (early, plan))
+        good[0] = False
+        no = m.calibration_finish(confirm=True, **kw)
+        check("calib tools: bad control print -> no preset", not no["ok"] and len(list((d / "ps" / "filament").iterdir())) == 1, no)
+        good[0] = True
+        yes = m.calibration_finish(confirm=True, **kw)
+        new = m.read_config_file(yes["file"])[0]
+        check("calib tools: new preset with the results, first layer keeps its distance, notes kept, base untouched", yes["ok"] and new["temperature"] == "220"
+              and new["first_layer_temperature"] == "225" and new["filament_max_volumetric_speed"] == "24" and "M572 S0.022{endif}" in new["start_filament_gcode"]
+              and new["filament_notes"].startswith('"old\\nnote\\nSliceMate calibration') and mine.read_text() == text
+              and yes["control_print"] == "c.gcode" and m.calibration_cycle()["preset"] == yes["name"], (yes, new))
+        cfg.write_text(cfg.read_text().replace("\ntemperature = 215", "\ntemperature = 225").replace("speed = 24", "speed = 20"))
+        m.calibration_cycle("restart", "quick", str(cfg))
+        m.calibration_cycle("skip")
+        m.calibration_cycle("build")
+        m.calibration_result(z=12)
+        other = m.calibration_finish("other", **kw)
+        check("calib tools: project differs from the saved preset -> the values of the tests count", set(other["taken_from_project"]) ==
+              {"temperature", "filament_max_volumetric_speed"} and {k: v["new"] for k, v in other["changes"].items()}
+              == {"temperature": "225", "filament_max_volumetric_speed": "20"} and "taken_from_project" not in plan, other)
+        start = m.calibration_cycle("start", "pressure_advance", str(cfg), base_dir=str(d / "ps"))
+        check("calib tools: one single test; differences to the saved preset shown at the start", [x["test"] for x in start["steps"]] == ["pressure_advance"]
+              and set(start["preset_differs"]) == {"temperature", "filament_max_volumetric_speed"}
+              and start["preset_differs"]["temperature"] == {"tests": "225", "saved_preset": "215"} and "preset_differs" not in v1, start)
+        bad = 0
+        for fn in (lambda: m.calibration_cycle("print"), lambda: m.calibration_cycle(filament="PETG"), lambda: m.calibration_finish(confirm=True, **kw)):
+            try:
+                fn()
+            except ValueError:
+                bad += 1
+        check("calib tools: unknown action / filament and an existing preset name refused", bad == 3, bad)
+    finally:
+        m.CALIB_DIR, m.calibration_build, m.validate_ini, m.calib_control, m.CALIB_KIND = keep
 
 
 def offline_series():
@@ -1447,7 +1781,7 @@ def offline_cleanup():
     first_def = next(n.lineno for n in tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef)))
     late = [ast.unparse(n.targets[0]) for n in tree.body if isinstance(n, ast.Assign) and n.lineno > first_def
             and not any(isinstance(t, ast.Attribute) for t in n.targets)
-            and ast.unparse(n.targets[0]) not in ("user32", "kernel32", "gdi32", "(HWND, VP)", "EnumProc", "Move")]
+            and ast.unparse(n.targets[0]) not in ("user32", "kernel32", "gdi32", "(HWND, VP)", "EnumProc", "WndProc", "Move")]
     check("cleanup: all module constants declared at the top (only Win32 bindings and the Move type later)",
           not late, late)
     check("cleanup: class constants come from the top block", m.Slicer.SHOT_DIR is m.SHOT_DIR
@@ -1712,6 +2046,47 @@ def offline_manual():
     st = m.manual()["settings"]
     check("manual size >= 589", len(st) >= 589, len(st))
     check("every entry gui or gui_access", all(("gui" in e) or ("gui_access" in e) for e in st.values()))
+
+
+def offline_show():
+    """Learning mode (#46): box around label + field + unit, scrolling page, hidden settings. No window needed."""
+    from types import SimpleNamespace as NS
+    # main > page > group box > row panel > two fields, each with an edit inside (sizes from a real page).
+    R = {"main": (0, 0, 2560, 1390), "page": (250, 141, 2560, 1380), "group": (260, 402, 2550, 569), "panel": (271, 430, 2539, 558),
+         "w1": (664, 464, 760, 492), "e1": (667, 468, 731, 488), "w2": (969, 464, 1065, 492), "e2": (972, 468, 1036, 488),
+         "box": (288, 464, 308, 492), "low": (664, 1500, 760, 1528)}
+    P = {"page": "main", "group": "page", "panel": "group", "w1": "panel", "e1": "w1", "w2": "panel", "e2": "w2", "box": "panel", "low": "panel"}
+    keep = {n: getattr(m, n) for n in ("user32", "rect", "cls", "children", "shown")}
+    scrolled = []
+
+    def send(h, msg, w, l):
+        scrolled.append(w)
+        for k in ("low",):
+            R[k] = tuple(v + (-60 if w in (1, 3) else 60) * (i % 2) for i, v in enumerate(R[k]))
+    try:
+        m.rect = lambda h: NS(**dict(zip(("left", "top", "right", "bottom"), R[h])))
+        m.cls = lambda h: "Button" if h == "group" else "wx"
+        m.children = lambda p: [c for c, q in P.items() if q == p]
+        m.shown = lambda h: True
+        m.user32 = NS(GetParent=P.get, GetDpiForWindow=lambda h: 96, GetWindowLongW=lambda h, i: 0x200000, SendMessageW=send)
+        check("frame: page = parent of the group box", m.settings_page("e1", "main") == "page")
+        b1, b2 = m.frame_box("e1", "main", "°C"), m.frame_box("e2", "main", "°C")
+        check("frame: label and unit inside, starts at the row", b1 == (266, 459, 791, 497), b1)
+        check("frame: second field of a row does not touch the first", b2[0] > 760 and b2[2] == 1096, b2)
+        check("frame: no unit = ends at the field", m.frame_box("e1", "main")[2] == 765)
+        check("frame: visible field is not scrolled", m.into_view("e1", "main") and not scrolled)
+        check("frame: field below the page is scrolled in", m.into_view("low", "main") and scrolled and R["low"][3] <= 1376, R["low"])
+        m.user32.GetWindowLongW = lambda h, i: 0
+        R["low"] = (664, 1500, 760, 1528)
+        check("frame: page without scroll bar gives up", m.into_view("low", "main") is False)
+    finally:
+        for n, v in keep.items():
+            setattr(m, n, v)
+    s = m.Slicer.__new__(m.Slicer)
+    s.current_mode = lambda: "beginner"
+    s.set_mode = s.locate = lambda *a: (_ for _ in ()).throw(AssertionError("must not touch the GUI"))
+    r = s.show("filament_shrinkage_compensation_z")
+    check("show: hidden setting is reported, mode not switched", r["ok"] is False and r["needs_mode"] == "normal" and "switch_mode" in r["next"], r)
 
 
 def offline_postprocess():
@@ -2553,9 +2928,9 @@ def filament_preset_live():
 
 
 def calibration_live():
-    """All three calibration tests sliced by PrusaSlicer's CLI with the newest export's config (temp
+    """All six calibration tests sliced by PrusaSlicer's CLI with the newest export's config (temp
     folder, nothing is printed): every step is found again in the finished file."""
-    import os, tempfile
+    import os, shutil, tempfile
     if not m.find_prusaslicer_console():
         print("[SKIP] calibration live: prusa-slicer-console.exe not found")
         return
@@ -2569,15 +2944,32 @@ def calibration_live():
         w_ = m.calibration_build("max_flow")
         check("calibration live: settings for another nozzle refused", not w_["ok"] and "nozzle" in w_["error"] and not os.listdir(d), w_)
         m.prusalink_get = lambda p: {"nozzle_diameter": noz}
-        for kind, n, kw in (("max_flow", 9, {"temperature": 225}), ("temperature", 8, {}), ("ironing", 9, {})):
+        for kind, n, kw in (("max_flow", 9, {"temperature": 225}), ("temperature", 8, {}), ("pressure_advance", 13, {}), ("pressure_lines", 13, {"start": 0, "end": 0.06, "step": 0.005}), ("flow_tiles", 7, {}), ("ironing", 9, {})):
             r_ = m.calibration_build(kind, **kw)
             check(f"calibration live: {kind}, {n} steps measured in the file", r_["ok"] and len(r_["steps"]) == n and all(s["ok"] for s in r_["steps"]), r_)
             print(f"[INFO] {kind}: {r_.get('estimates')} {[(s.get('value') or s.get('ironing_speed'), s.get('speed_mm_s'), s.get('full_speed_pct')) for s in r_.get('steps', [])]} "
                   f"{r_.get('config')} {r_.get('filament')} {r_.get('nozzle_mm')} {r_.get('layer_height_mm')} {r_.get('warning')}")
             if kind == "max_flow":
                 check("calibration live: flow tower stays at printable speeds", max(s["speed_mm_s"] for s in r_["steps"]) < 170 / noz, r_["steps"])
-        check("calibration live: only finished tests are kept", len(list(d.glob("*.gcode"))) == 3 and len(list(d.glob("*.json"))) == 3, os.listdir(d))
+        check("calibration live: only finished tests are kept", len(list(d.glob("*.gcode"))) == 6 and len(list(d.glob("*.json"))) == 6, os.listdir(d))
         check("calibration live: newest test is read", m.calibration_read(tile=5)["settings"]["ironing"] == "on")
+        # Guided calibration up to the new preset, in a copy of the preset folder.
+        real = m.Path(os.environ.get("APPDATA", "")) / "PrusaSlicer"
+        ps = d / "ps"
+        shutil.copytree(real / "vendor", ps / "vendor", ignore=lambda p, n: [x for x in n if not x.endswith(".ini")])
+        shutil.copytree(real / "filament", ps / "filament")
+        before = sorted(f.name for f in (real / "filament").glob("*.ini"))
+        s = m.calib_session_start("quick")
+        t0 = float(s["before"]["temperature"])
+        for z in ({"z": 24}, {"tile": 20}):
+            b_ = m.calibration_cycle("build", **({} if "z" in z else {"start": 0.01, "end": 0.03, "step": 0.002}))
+            check(f"calibration live: guided test {b_.get('step')} built", b_["ok"], b_)
+            check(f"calibration live: result of {b_.get('step')} taken over", m.calibration_result(**z).get("stored"))
+        f_ = m.calibration_finish(name="MCP test calibrated", confirm=True, base_dir=str(ps))
+        check("calibration live: new preset, control print has temperature and pressure advance", f_["ok"] and f_["validation"].get("ok")
+              and f_["control_values"]["pressure_advance"] == 0.02 and f_["control_values"]["temperature"] != 0, (t0, f_))
+        print(f"[INFO] calibration finish: {f_.get('results')} {f_.get('added_to_start_gcode')}")
+        check("calibration live: real preset folder untouched", before == sorted(f.name for f in (real / "filament").glob("*.ini")))
     finally:
         m.CALIB_DIR, m.prusalink_get = old, get
 

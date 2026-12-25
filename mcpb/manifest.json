@@ -2,9 +2,9 @@
   "manifest_version": "0.4",
   "name": "slicemate-mcp",
   "display_name": "SliceMate for PrusaSlicer",
-  "version": "2.4.0",
+  "version": "2.6.2",
   "description": "Read and change settings live in the project open in PrusaSlicer (unofficial, Windows only)",
-  "long_description": "SliceMate lets Claude read and change settings live in the project currently open in PrusaSlicer 2.9.8 on Windows 11. It can compare variants, explain settings, check G-code for risks, and save and restore snapshots of all settings.\n\nPrinter control is optional and off by default. Your files are kept in the folder `SliceMate` in your user folder.\n\nUnofficial community project, not affiliated with Prusa Research or Anthropic. Do not use it together with a manual SliceMate setup.",
+  "long_description": "SliceMate lets Claude read and change settings live in the project currently open in PrusaSlicer 2.9.8 on Windows 11. It can show where a setting is, guide you through a filament calibration, compare variants, explain settings, check G-code for risks, and save and restore snapshots of all settings.\n\nPrinter control is optional and off by default. Your files are kept in the folder `SliceMate` in your user folder.\n\nUnofficial community project, not affiliated with Prusa Research or Anthropic. Do not use it together with a manual SliceMate setup.",
   "author": {
     "name": "gitCyrano5623",
     "url": "https://github.com/gitCyrano5623"
@@ -68,6 +68,10 @@
     {
       "name": "where_is",
       "description": "Look up in the index on which tab/page a setting lives (no switching in PrusaSlicer)"
+    },
+    {
+      "name": "show_setting",
+      "description": "Learning mode: open the page of a setting and draw a blinking frame around it; changes nothing"
     },
     {
       "name": "explain_setting",
@@ -299,11 +303,23 @@
     },
     {
       "name": "calibration_build",
-      "description": "Ready-to-print calibration G-code for the user's filament and nozzle (settings from the newest export, or config). kind = max_flow (tower, flow rises per step; default 15-35 mm3/s in 2.5 steps..."
+      "description": "Ready-to-print calibration G-code: max flow, temperature, pressure advance, flow, retraction, shrinkage, ironing"
     },
     {
       "name": "calibration_read",
       "description": "Turn a printed calibration test (default: the newest) into settings. max_flow: z = height in mm where the wall starts to look bad (omit if all is good) -> recommended limit with safety margin...."
+    },
+    {
+      "name": "calibration_cycle",
+      "description": "Guided filament calibration: start, continue, build the next test, skip, restart"
+    },
+    {
+      "name": "calibration_result",
+      "description": "Enter what the user saw or measured on the printed test of the running calibration"
+    },
+    {
+      "name": "calibration_finish",
+      "description": "Results before / after and, after the OK, a new filament preset checked with a sliced control print"
     },
     {
       "name": "series_plan",

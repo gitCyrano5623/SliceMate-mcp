@@ -1,4 +1,4 @@
-# SliceMate-mcp v2.4.0
+# SliceMate-mcp v2.6.2
 
 A local MCP server that lets Claude read and change settings **live in the project currently open in [PrusaSlicer 2.9.8](https://github.com/prusa3d/prusaslicer/releases#release-version_2.9.8)** on Windows. It also switches presets and runs menu commands, with a reference manual for every setting.
 
@@ -17,7 +17,7 @@ Tested with PrusaSlicer 2.9.7 and 2.9.8 (FFF, Prusa CORE One+) on Windows 11, on
 1. Install PrusaSlicer 2.9.8 and [uv](https://docs.astral.sh/uv/getting-started/installation/).
 2. Download [SliceMate-mcp.mcpb](https://github.com/gitCyrano5623/SliceMate-mcp/raw/main/mcpb/SliceMate-mcp.mcpb).
 3. In Claude Desktop: Settings > Extensions > Advanced settings > Install Extension, choose the file. The first start downloads the dependencies and can take a minute.
-4. Open a project in PrusaSlicer and ask Claude, for example: "Which settings differ from my preset?"
+4. Open a project in PrusaSlicer and ask Claude, for example: "Which settings differ from my preset?" or "Show me where the seam position is."
 
 Your files (snapshots, recipes, `prusalink.json` ...) are then in the folder `SliceMate` in your user folder and stay there when you update. Use either the bundle or the manual setup below, not both. The bundle is new in v2.4.0: if it does not start, use the manual setup and please open an issue.
 
@@ -44,7 +44,7 @@ The printer connection is optional and off by default. No telemetry. Network acc
 | `downloads\printables\` | Files from `printables_download` (on request), one folder per model | the server |
 | `slices/` | G-code from `slice_file`, project copies from `project_edit` / `layer_ranges_project`, plates (`.3mf`, optional `.gcode`) from `plate_build`; new name per run | the server |
 | `profiles/` | Generated PrusaSlicer `.ini` files (`ini_profile`); you load them in PrusaSlicer | the server |
-| `calibration/` | Test G-codes with their step lists (`.json`) | the server |
+| `calibration/` | Test G-codes with their step lists (`.json`), running calibrations in `sessions/` | the server |
 | `models/` | Parts from `model_cut` / `model_split`, one folder per run | the server |
 | `spools.json` | Tracked spools (`spools.json.bak` = version before the last change) | the server |
 | `recipes/` | Named value sets, one JSON per name (`recipe_save`); `sofa-riser-strong` included | server / hand |
@@ -70,6 +70,19 @@ Both JSON files start with an `_about` section that explains their fields. JSON 
   - `winrt-runtime`, `winrt-Windows.Foundation`, `winrt-Windows.Foundation.Collections`, `winrt-Windows.Media.Ocr`, `winrt-Windows.Graphics.Imaging`, `winrt-Windows.Storage.Streams`, `winrt-Windows.Globalization`: access to Windows OCR, which is built into Windows. An OCR language must be installed; English or German both work.
 - Optional, only for `printer_camera`: ffmpeg (tested with 9.1, `winget install Gyan.FFmpeg`). Found on PATH or in the WinGet folder.
 
+### Recommended companion: Windows-MCP (optional)
+
+SliceMate works on its own. Together with [Windows-MCP](https://github.com/cursortouch/windows-mcp) (MIT, by CursorTouch; tested with 0.9.1) Claude can also do the work around the slicer:
+
+- edit preset files, notes and scripts directly, with a backup
+- read exports and measurement files, start and restart programs
+- update SliceMate and run its tests
+
+Good to know before you install it:
+
+- It gives Claude **full access to your PC** (PowerShell, files, mouse, keyboard), far more than SliceMate itself. Install it only if you want that, and keep the permission prompts of the Claude app on.
+- It can see the screen, including the Windows notification with SliceMate's one-time print code. With it, the code is a reminder to you, no longer a technical barrier.
+- It sends anonymous usage data by default; `ANONYMIZED_TELEMETRY=false` switches that off.
 ## Claude app configuration
 
 The Microsoft Store version of the Claude app reads this config file:
@@ -137,8 +150,11 @@ Restart the Claude app after every code change. The server log is at
 | `filament_preset_create` | New filament preset in PrusaSlicer: complete copy of a user or system preset plus changes and notes. Plan first, `confirm=true` writes; checked by PrusaSlicer's CLI, never overwrites. Visible after PrusaSlicer's next start |
 | `project_open` | Open a project copy written by SliceMate (`slices\`, `backups\`) in a NEW PrusaSlicer window, after your OK. Your open project stays as it is, saved or not. PrusaSlicer asks how to load the file: choose "Open as project" |
 | `prusaslicer_window` | List the open PrusaSlicer windows or choose the one the tools work with (`prusaslicer_status` shows `other_windows`) |
-| `calibration_build` | Ready-to-print test G-code in `calibration\`: `max_flow` (tower, 15-35 mm3/s in 2.5 steps), `temperature` (bridges, overhangs, stringing gap) or `ironing` (up to 9 tiles, speed x flow). Uses the settings of a G-code / .3mf / .ini, refuses settings for another nozzle than the printer's, and measures every step in the finished file |
+| `calibration_build` | Ready-to-print test G-code in `calibration\`: `max_flow` (tower, 15-35 mm3/s in 2.5 steps), `temperature` (bridges, overhangs, stringing gap), `retraction` (two posts, seven retraction lengths, against hairs), `shrinkage` (L-shaped part for a caliper, X, Y and Z), `pressure_lines` (numbered lines on the bed for pressure advance, range by nozzle), `pressure_advance` (the same as a tower), `flow_tiles` (tiles with -6 to +6 % filament, no scale needed) or `ironing` (up to 9 tiles, speed x flow). Uses the settings of a G-code / .3mf / .ini, refuses settings for another nozzle than the printer's, and measures every step in the finished file |
 | `calibration_read` | Turns what you saw (height or tile) into settings; max flow with 12 % safety margin (`CALIB_MARGIN`) |
+| `calibration_cycle` | Guided calibration of a filament, see [below](#guided-filament-calibration): start, continue, build the next test, skip, restart |
+| `calibration_result` | Enter what you saw on the printed test; says what comes next and which older results no longer fit |
+| `calibration_finish` | Results before / after and, after your OK, a new filament preset, checked with a sliced control print |
 | `series_plan` | n pieces: plates, start times without night starts, filament, deadline in time or not, needed print time per plate; can wait for the running print. Read only |
 | `printability_check` | Thin walls and small features before slicing, from the mesh (pure Python, read only): walls thinner than the nozzle (high, may be dropped) or than 2 x nozzle (medium, one line per side, weak), small islands; each with Z range, place (centre and box in mm) and area. Default: the open project's saved .3mf; or an .stl / .3mf; nozzle from its config |
 | `gcode_layer_image` | Picture of one layer of a G-code (newest export by default) drawn from its toolpaths, seen from above, in PrusaSlicer's preview colours, the layer below in grey; `layer` (1-based as in the slider) or `z` in mm, default the middle layer; plus extruded mm per feature. No GUI, works while PrusaSlicer is closed; pairs with the layer / Z of `gcode_risk_report` findings |
@@ -152,6 +168,7 @@ Restart the Claude app after every code change. The server log is at
 | `gcode_toolpath_metrics` | Where time and material go: per feature (perimeters, infill, bridges, support, travel, retracts, start / end G-code) path length, nominal time and share, filament m / mm³ / g, moves; totals next to PrusaSlicer's own estimate. Read only |
 | `gcode_postprocess` | Pause (M601), filament change (M600) or temperature change before a layer or above a height in an ASCII `.gcode`; writes `<name>_pp.gcode`, never changes the original |
 | `list_pages` / `list_page_settings` | Page tree of a tab / all values on a page |
+| `show_setting` | Learning mode: opens the right tab and page, scrolls to the setting and draws a red frame around it that blinks for 5 seconds. Changes nothing; clicks go through the frame. A setting hidden in Beginner / Normal mode is only reported |
 | `where_is` / `rebuild_index` | Index lookup (no GUI) / full rebuild (~30 s, view restored) |
 | `explain_setting` / `search_settings` / `manual_rules` | Manual: one setting, word search, rules and warning dialogs |
 | `list_presets` / `select_preset` | Preset list via OCR / select with ambiguity check |
@@ -194,6 +211,8 @@ uv run slicemate_mcp.py --cli cost [file.gcode] [power_w=90] [price_kwh=0.339]
 uv run slicemate_mcp.py --cli edit '{"paint": [{"kind": "seam", "region": {"facing": "back"}}]}' [source=x.3mf] [--slice]
 uv run slicemate_mcp.py --cli calib max_flow temperature=225 config=part_0.6n.gcode   # temperature | ironing
 uv run slicemate_mcp.py --cli calib read z=31      # or tile=5
+uv run slicemate_mcp.py --cli calib cycle start level=quick   # then: calib cycle build | calib result z=31 (or tile=18) | calib cycle
+uv run slicemate_mcp.py --cli calib finish name="My ePLA 0.6" --confirm
 uv run slicemate_mcp.py --cli series 14 done=4 deadline=16:00 sleep_from=01:00 sleep_to=07:00 [--after]
 uv run slicemate_mcp.py --cli open slices\copy.3mf [--confirm]      # open windows = list
 uv run slicemate_mcp.py --cli cut part.stl axis=x parts=2 pins=2 [--plate]      # or positions=50,120
@@ -230,6 +249,25 @@ uv run slicemate_mcp.py --cli slicefile part.stl [config.gcode|.3mf|.ini|profile
 uv run slicemate_mcp.py --cli ini my_profile [base.gcode|.3mf|.ini] fill_density=20% ironing=on
 uv run slicemate_mcp.py --cli pp part.gcode '[{"type": "pause", "z": 8.0, "message": "Insert magnets"}]'
 ```
+
+## Guided filament calibration
+
+Export any model with your filament and nozzle once, then ask Claude: "Calibrate this filament". SliceMate then leads through the tests one by one:
+
+| Level | Tests |
+|---|---|
+| `quick` | Temperature, pressure advance |
+| `standard` | Temperature, max flow, pressure advance, flow |
+| `thorough` | Standard, finer pressure advance and flow tests, ironing |
+| `complete` | Thorough, retraction, shrinkage (needs a caliper) |
+| `temperature`, `max_flow`, `pressure_advance`, `flow`, `ironing`, `retraction`, `shrinkage` | Only this one test, for example "Calibrate only pressure advance" |
+
+1. SliceMate writes the test G-code. Printing it needs your OK every time.
+2. You look at the print and tell Claude the height, the line number or the tile that looks best.
+3. The next test is printed with the results so far. You can stop at any time and continue days later.
+4. At the end you see before and after, and get a **new** filament preset. Your existing presets are never changed.
+
+If the project was printed with other temperatures or limits than the saved preset, SliceMate says so before the first print; the tests and the new preset use the values of the project. The results are only valid for that filament and that nozzle. Pressure advance is written as one extra line at the end of the filament's start G-code, which works only for the calibrated nozzle; Prusa's own text stays as it is. Restart PrusaSlicer to see the new preset. The value of pressure advance needs a printer that knows `M572` (for example CORE One, MK4 and XL).
 
 ## G-code post-processing, risk report and binary G-code
 

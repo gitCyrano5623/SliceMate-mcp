@@ -11,7 +11,7 @@
 # Copyright (C) 2026 gitCyrano5623
 """
 SYNOPSIS
-    SliceMate-mcp v2.4.0 (formerly PrusaSlicer Live MCP): a slicing assistant for PrusaSlicer, unofficial
+    SliceMate-mcp v2.6.2 (formerly PrusaSlicer Live MCP): a slicing assistant for PrusaSlicer, unofficial
     Reads and writes settings of the project currently open in PrusaSlicer 2.9.x
     (Windows), live, via Win32 messages. No mouse, no keyboard focus, no files.
 
@@ -73,8 +73,10 @@ HOW IT WORKS
       format, project settings and new per-object settings, written into a COPY of the .3mf
     - Cutting / splitting (model_cut, model_split): own mesh cutter with caps and pin holes, self-check
       (closed parts, volumes add up), new STL files in models/
-    - Calibration (calibration_build / _read): towers for max flow and temperature, ironing tiles; the
-      values per step are written into the sliced G-code and measured again
+    - Calibration (calibration_build / _read): towers for max flow, temperature and pressure advance,
+      ironing tiles; the values per step are written into the sliced G-code and measured again
+    - Guided calibration (calibration_cycle / _result / _finish): one session per filament and nozzle, every
+      test printed with the results so far, at the end a new filament preset checked by a control print
     - Series planner (series_plan): plates, start times, night, deadline, filament
     - Project copies opened in a new PrusaSlicer window (project_open), window choice (prusaslicer_window)
     - Spools (spools.json): remaining weight, enough for a print?, booked only on request
@@ -110,6 +112,7 @@ USAGE
                          uv run slicemate_mcp.py --cli pages print
                          uv run slicemate_mcp.py --cli page print "Infill"
                          uv run slicemate_mcp.py --cli get fill_density
+                         uv run slicemate_mcp.py --cli show fill_density [seconds]   (learning mode: frame)
                          uv run slicemate_mcp.py --cli set fill_angle 45 --dry-run
                          uv run slicemate_mcp.py --cli presets filament
                          uv run slicemate_mcp.py --cli preset filament "My PETG" [--dry-run]
@@ -140,6 +143,8 @@ USAGE
                          uv run slicemate_mcp.py --cli spool save name="ePLA grey" gross_g=640 loaded=on | spool check prints=5
                          uv run slicemate_mcp.py --cli newfilament "My ePLA HF0.6" "Old preset" temperature=225 [--confirm]
                          uv run slicemate_mcp.py --cli calib max_flow temperature=225 | calib read z=31
+                         uv run slicemate_mcp.py --cli calib cycle start level=quick | calib cycle build | calib result z=31
+                         uv run slicemate_mcp.py --cli calib finish name="My ePLA 0.6" [--confirm]
                          uv run slicemate_mcp.py --cli series 14 deadline=15:00 sleep_from=00:30 sleep_to=07:00 done=2
                          uv run slicemate_mcp.py --cli open slices/copy.3mf [--confirm] | open windows
                          uv run slicemate_mcp.py --cli model [file.3mf] [view=iso_back] [object=0]
@@ -230,6 +235,9 @@ CODE MAP (top to bottom; "# ====" = module part, "# ----" = section inside Slice
                                check_range_heights(), layer_ranges_project() (writes a project COPY)
         Printability (#39)     cut_segments(), scan_rows(), disk_open() (interval opening), row_regions(),
                                thin_regions_at(), printability_check(), printability()
+        Retraction, shrinkage (#44)  retraction_posts(), set_retractions(), measure_retractions(), shrinkage_part(),
+                               measure_outline(), shrinkage_from(); problem mode: PROBLEM_TESTS in diagnose_defect()
+        Learning mode (#46)    into_view(), frame_box(), SettingFrame (frame window), Slicer.show()
     10. build_server()         MCP tools (thin wrappers, wrapped by graceful() or _link())
     11. cli()                  the same functions from the command line, for tests
 
@@ -446,7 +454,7 @@ CALIB_MARGIN = 0.12
 # folder (used by the MCPB bundle: an update replaces the program folder, never the data folder); only
 # the manual always stays next to the script. Output folders are created on first use. The
 # Slicer class refers to the *_DIR / *_FILE names below as class attributes (tests redirect them).
-VERSION = "2.4.0"
+VERSION = "2.6.2"
 MANUAL_VERSION = "2.9.8"  # PrusaSlicer version the bundled manual was generated from
 APP_DIR = Path(__file__).parent
 DATA_DIR = Path(os.environ["SLICEMATE_DATA"].strip()).expanduser() if os.environ.get("SLICEMATE_DATA", "").strip() else APP_DIR
@@ -613,7 +621,7 @@ PREFLIGHT_IDLE = ("IDLE", "FINISHED", "STOPPED", "READY")
 PRINTER_END_STATES = ("FINISHED", "STOPPED", "ERROR", "ATTENTION", "PAUSED", "IDLE")
 DEFECTS = {
     "stringing": {
-        "aliases": ["strings", "oozing", "hairs", "cobweb", "faeden", "faden"],
+        "aliases": ["strings", "oozing", "hairs", "cobweb", "faeden", "faden", "f\u00e4den", "haare", "hair"],
         "looks_like": "thin threads between separate parts of the print",
         "causes": [
             {"cause": "nozzle too hot: the filament runs out during travels",
@@ -771,6 +779,30 @@ DEFECTS = {
              "changes": [{"key": "perimeters", "dir": "up", "step": 1}]},
             {"cause": "draft or open enclosure",
              "manual": "close the enclosure and keep the printer out of drafts"},
+        ]},
+    "bulging_corners": {
+        "aliases": ["corner bulge", "bulging corner", "fat corners", "rounded corners", "corners bulge", "dicke ecken"],
+        "looks_like": "corners stick out or are rounded, the seam has a gap or a blob",
+        "causes": [
+            {"cause": "pressure advance does not fit filament, nozzle and temperature",
+             "check": "bulging = value too low, rounded with gaps = too high",
+             "manual": "calibrate pressure advance (M572 in the start G-code of the filament)"},
+            {"cause": "slight over-extrusion",
+             "changes": [{"key": "extrusion_multiplier", "dir": "down", "step": 0.01}]},
+            {"cause": "corners printed too hot",
+             "changes": [{"key": "temperature", "dir": "down", "step": 5}, {"key": "slowdown_below_layer_time", "dir": "up", "step": 3}]},
+        ]},
+    "wrong_dimensions": {
+        "aliases": ["dimension", "too small", "too large", "shrink", "inaccurate", "does not fit", "tolerance", "schrumpf"],
+        "looks_like": "the part does not have the size of the model",
+        "causes": [
+            {"cause": "walls too thick or too thin: the same error on small and large parts",
+             "check": "measure a small and a large part: same error = this cause",
+             "changes": [{"key": "xy_size_compensation", "dir": "check"}, {"key": "extrusion_multiplier", "dir": "check"}]},
+            {"cause": "shrinkage: the error grows with the size (ASA / ABS / PA more than PLA)",
+             "changes": [{"key": "filament_shrinkage_compensation_xy", "dir": "check"}, {"key": "filament_shrinkage_compensation_z", "dir": "check"}]},
+            {"cause": "only the bottom edge is too wide",
+             "changes": [{"key": "elefant_foot_compensation", "dir": "up", "step": 0.1}]},
         ]},
     "layer_shift": {
         "aliases": ["shifted layers", "offset layers", "skipped steps"],
@@ -973,13 +1005,82 @@ RESTORE_PAUSE_S = 1.2
 CALIB_BASE_H = 4.0      # mm below the first step (adhesion, start of the flow)
 CALIB_MAX_FLOW = 60
 CALIB_MAX_TEMP = 300    # deg C
+CALIB_MAX_PA = 0.5      # s (M572 S), highest value a test may contain
 CALIB_READ = {
     "max_flow": "Measure from the bed: small ridges mark the steps. Look for the height where the wall turns matt or rough, "
                 "gets thin or shows gaps; everything below is fine. No change at all = limit not reached.",
     "temperature": "Compare the steps from the bed upwards: strings in the gap, sagging of the bridge, the nose overhang, gloss, and "
                    "how well layers hold (try to break a pillar). Note the height of the best step.",
+    "pressure_lines": "Leave the print on the bed. Every line is printed slow, fast, slow; the ticks above and below show where the speed "
+                      "changes, look there. Too low = thin or broken where it gets fast, a thick blob where it gets slow again. Too high = the "
+                      "opposite: thick where it gets fast, thin or a gap where it gets slow. Best = the line with the same width all along. Its "
+                      "number is the value in thousandths: 18 = 0.018.",
+    "pressure_advance": "Look at the corners and at the seam (middle of the back wall); small ridges mark the steps. Too low = corners bulge, "
+                        "gaps at the seam; too high = corners rounded or with gaps, wall thin before or after them. Note the height where the "
+                        "corners are sharpest. Corners rough at all heights = heat, use the line test (pressure_lines).",
+    "flow_tiles": "Count the notches in the front edge (tile 1 = one notch). Look at the top surfaces with light from the side and run a "
+                  "finger over them. Too little = fine gaps between the lines, too much = rough, with ridges and material pushed up. Best = closed "
+                  "and smooth. If several look the same, take the one with the least material that is still closed.",
+    "retraction": "Leave the hairs on it. Look at the gap between the two posts against a light background. Grooves mark the sections, count from "
+                  "the bottom (1 = lowest). Best = the LOWEST section without hairs, not the highest value: too much retraction causes gaps after "
+                  "travels and can clog the nozzle. All sections alike = retraction is not the reason (moist filament, too hot): tile = 0.",
+    "shrinkage": "Let it cool on the bed, remove the brim, wait 10 minutes. X arm = one bar on it, Y arm = two bars. Measure with a caliper, 6 mm or more "
+                 "above the table, turn it a little and take the SMALLEST value, in this order: 1 X long, 2 X short (block, along the X arm), 3 Y long, "
+                 "4 Y short (block, along the Y arm), 5 Z tall post, 6 Z post at the end of the X arm, 7 Z post at the end of the Y arm, 8 width of the "
+                 "post on the X arm (across it), 9 width of the post on the Y arm (across it). Without the tall post leave out 5 to 7.",
     "ironing": "Count the notches in the front edge (tile 1 = one notch, front view). Look for the smoothest tile without ridges, "
                "scratches or smeared edges."}
+# Calibration session: tests per level, in this order (each one needs the results before it).
+CALIB_LEVELS = {
+    "quick": ("temperature", "pressure_advance"),
+    "standard": ("temperature", "max_flow", "pressure_advance", "flow"),
+    "thorough": ("temperature", "max_flow", "pressure_advance", "pressure_advance_fine", "flow", "flow_fine", "ironing"),
+    # One test only, everything else stays as it is.
+    "temperature": ("temperature",), "max_flow": ("max_flow",), "pressure_advance": ("pressure_advance",), "flow": ("flow",),
+    "ironing": ("ironing",), "retraction": ("retraction",), "shrinkage": ("shrinkage",),
+    "complete": ("temperature", "max_flow", "pressure_advance", "pressure_advance_fine", "flow", "flow_fine", "ironing", "retraction", "shrinkage")}
+CALIB_ORDER = CALIB_LEVELS["complete"]  # every test, in the order they depend on each other
+# Results that belong into the filament preset (pressure advance goes into its start G-code).
+CALIB_VALUES = ("temperature", "filament_max_volumetric_speed", "extrusion_multiplier", "filament_retract_length",
+                "filament_shrinkage_compensation_xy", "filament_shrinkage_compensation_z")
+CALIB_READING = 0.04    # mm, assumed error of one caliper reading on a printed part (95 %)
+# Problem mode: which tests help with a defect (diagnose_print), most useful first.
+PROBLEM_TESTS = {
+    "stringing": (("retraction", "finds the shortest retraction without hairs"), ("temperature", "a hot nozzle oozes more")),
+    "under_extrusion": (("max_flow", "the nozzle may not melt fast enough"), ("flow", "too little filament everywhere")),
+    "over_extrusion": (("flow", "too much filament"),),
+    "sagging_bridges": (("temperature", "the tower has a bridge at every step"),),
+    "curling_overhangs": (("temperature", "the tower has an overhang at every step"),),
+    "zits_blobs": (("pressure_advance", "pressure left at the end of a line makes blobs"), ("retraction", "blobs where a travel starts or ends")),
+    "bulging_corners": (("pressure_advance", "matches the pressure in the nozzle to the speed"), ("flow", "too much filament shows at corners first")),
+    "top_surface_gaps": (("flow", "too little filament leaves gaps between the lines"), ("ironing", "for the finish, when the surface is closed")),
+    "weak_layers": (("temperature", "break the posts of the tower: which step holds best?"), ("max_flow", "too fast for the nozzle = cold, weak layers")),
+    "wrong_dimensions": (("flow", "do this first: walls too thick or too thin"), ("shrinkage", "true shrinkage in X, Y and Z"))}
+# Pressure advance test: (nozzle up to mm, end, step), start 0; about twice Prusa's PLA values for that nozzle.
+CALIB_PA_RANGE = ((0.25, 0.18, 0.015), (0.3, 0.12, 0.01), (0.4, 0.06, 0.005), (0.6, 0.039, 0.003), (9.9, 0.026, 0.002))
+CALIB_WHY = {
+    "temperature": "best nozzle temperature: strings, bridges, overhangs, layer strength",
+    "max_flow": "how much filament per second the nozzle can melt",
+    "pressure_advance": "clean corners: pressure in the nozzle matched to speed changes",
+    "pressure_advance_fine": "the same test in smaller steps around the first result",
+    "flow": "right amount of filament: closed top surfaces, true dimensions",
+    "flow_fine": "the same tiles in steps of 0.5 %",
+    "ironing": "smoothest top surface (a print setting, not part of the filament preset)",
+    "retraction": "no hairs between separate parts, with as little retraction as possible",
+    "shrinkage": "true dimensions of large parts (needs a caliper, about 2 h with the tall post)"}
+# Which test measures a step of the guided calibration (default: the one with the same name). Lines on the bed
+# instead of the tower: on the tower heat rounded the corners from 9 mm on (first real print, 2026-12-24).
+CALIB_KIND = {"pressure_advance": "pressure_lines", "pressure_advance_fine": "pressure_lines", "flow": "flow_tiles", "flow_fine": "flow_tiles"}
+CALIB_FLOW_FINE = {"start": -1.5, "end": 1.5, "step": 0.5}  # % around the result of the first flow test
+CALIB_LINES = {"slow": 20.0, "fast": 40.0, "pitch": 6.5, "slow_speed": 20, "max_speed": 150, "flow_share": 0.8}  # mm, mm/s
+# Digits next to the lines: polylines in a 1 x 1 box (x to the right, y up).
+CALIB_DIGITS = {
+    "0": (((0, 0), (1, 0), (1, 1), (0, 1), (0, 0)),), "1": (((.5, 0), (.5, 1)),), "2": (((0, 1), (1, 1), (1, .5), (0, .5), (0, 0), (1, 0)),),
+    "3": (((0, 1), (1, 1), (1, 0), (0, 0)), ((.2, .5), (1, .5))), "4": (((0, 1), (0, .5), (1, .5)), ((1, 1), (1, 0))),
+    "5": (((1, 1), (0, 1), (0, .5), (1, .5), (1, 0), (0, 0)),), "6": (((1, 1), (0, 1), (0, 0), (1, 0), (1, .5), (0, .5)),),
+    "7": (((0, 1), (1, 1), (1, 0)),), "8": (((0, .5), (0, 0), (1, 0), (1, 1), (0, 1), (0, .5), (1, .5)),),
+    "9": (((1, .5), (0, .5), (0, 1), (1, 1), (1, 0), (0, 0)),)}
+CALIB_PA_MARK = "; SliceMate calibration"  # ends the line filament_preset_create adds to the start G-code
 PRINTABLES_API = "https://api.printables.com/graphql/"
 PRINTABLES_MEDIA = "https://media.printables.com/"
 PRINTABLES_WEB = "https://www.printables.com/model/"
@@ -1232,6 +1333,28 @@ kernel32.VirtualFreeEx.argtypes = [VP, VP, ctypes.c_size_t, wt.DWORD]
 kernel32.WriteProcessMemory.argtypes = [VP, VP, VP, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)]
 kernel32.ReadProcessMemory.argtypes = [VP, VP, VP, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)]
 kernel32.CloseHandle.argtypes = [VP]
+# Learning mode: the frame drawn around a setting (class SettingFrame).
+WndProc = ctypes.WINFUNCTYPE(wt.LPARAM, HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
+user32.DefWindowProcW.argtypes = [HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+user32.DefWindowProcW.restype = wt.LPARAM
+user32.CreateWindowExW.argtypes = [wt.DWORD, wt.LPCWSTR, wt.LPCWSTR, wt.DWORD, ctypes.c_int, ctypes.c_int,
+                                   ctypes.c_int, ctypes.c_int, HWND, VP, VP, VP]
+user32.CreateWindowExW.restype = HWND
+user32.DestroyWindow.argtypes = [HWND]
+user32.SetWindowPos.argtypes = [HWND, HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wt.UINT]
+user32.SetWindowRgn.argtypes = [HWND, VP, wt.BOOL]
+user32.SetLayeredWindowAttributes.argtypes = [HWND, wt.DWORD, ctypes.c_ubyte, wt.DWORD]
+user32.WindowFromPoint.argtypes = [wt.POINT]
+user32.WindowFromPoint.restype = HWND
+user32.PeekMessageW.argtypes = [ctypes.POINTER(wt.MSG), HWND, wt.UINT, wt.UINT, wt.UINT]
+user32.DispatchMessageW.argtypes = [ctypes.POINTER(wt.MSG)]
+gdi32.CreateRectRgn.argtypes = [ctypes.c_int] * 4
+gdi32.CreateRectRgn.restype = VP
+gdi32.CombineRgn.argtypes = [VP, VP, VP, ctypes.c_int]
+gdi32.CreateSolidBrush.argtypes = [wt.DWORD]
+gdi32.CreateSolidBrush.restype = VP
+kernel32.GetModuleHandleW.argtypes = [wt.LPCWSTR]
+kernel32.GetModuleHandleW.restype = VP
 
 
 def truthy(value):
@@ -1698,6 +1821,165 @@ class Remote:
 # blocks; the public ones are what build_server() exposes. Rules for every method: call
 # self.guard() around inputs, never cache window handles across page switches, read back what
 # was written, restore the user's tab / page / GUI mode when a method only had to look.
+# =============================================================================================
+# Learning mode: a frame around a setting (#46)
+# =============================================================================================
+# "Where is this setting?": Slicer.show() opens the tab and page, scrolls the field into view and
+# draws a frame around it for a few seconds. Nothing in PrusaSlicer is changed. The frame is a
+# window of its own with a real hole (window region), never takes the focus, lets clicks through,
+# follows the field when the window moves, and ends when the user leaves the page.
+def settings_page(h, top):
+    """The scrolling page panel of a field: the parent of its group box (the group boxes move with the page)."""
+    p = user32.GetParent(h)
+    while p and p != top:
+        if cls(p) == "Button":  # wx group box
+            return user32.GetParent(p)
+        p = user32.GetParent(p)
+    return top
+
+
+def view_clip(h, top):
+    """Visible part of the screen for h: the overlap of its page and everything around it."""
+    p, box = settings_page(h, top), None
+    while p:
+        r = rect(p)
+        b = (r.left, r.top, r.right, r.bottom)
+        box = b if box is None else (max(box[0], b[0]), max(box[1], b[1]), min(box[2], b[2]), min(box[3], b[3]))
+        if p == top:
+            break
+        p = user32.GetParent(p)
+    return box
+
+
+def into_view(h, top):
+    """Scroll the settings page until h is visible. True if it is visible at the end."""
+    scroller = settings_page(h, top)
+    for _ in range(120):
+        r, c = rect(h), view_clip(h, top)
+        # A field higher than the page (G-code) only needs its top edge visible.
+        above, below = r.top < c[1] + 4, min(r.bottom, r.top + c[3] - c[1] - 8) > c[3] - 4
+        if not above and not below:
+            return True
+        if scroller == top or not user32.GetWindowLongW(scroller, -16) & 0x00200000:  # WS_VSCROLL
+            return False
+        far = (c[1] - r.top if above else r.bottom - c[3]) > (c[3] - c[1])
+        user32.SendMessageW(scroller, 0x0115, (0 if above else 1) + (2 if far else 0), 0)  # WM_VSCROLL line / page
+        time.sleep(0.03)
+        if rect(h).top == r.top:
+            return False  # end of the page
+    return False
+
+
+def frame_box(h, top, unit=None):
+    """Screen box (left, top, right, bottom) of the field with label and unit, cut to the visible page."""
+    z = (user32.GetDpiForWindow(h) or 96) / 96
+    r, parent = rect(h), user32.GetParent(h)
+    # The edit field sits in a slightly larger panel (PrusaSlicer draws the rounded box there).
+    while parent and parent != top:
+        p = rect(parent)
+        if p.right - p.left > r.right - r.left + 60 * z or p.bottom - p.top > r.bottom - r.top + 24 * z:
+            break
+        r, parent = p, user32.GetParent(parent)
+    row = rect(parent) if parent and parent != top else r
+    left, unit_w = row.left, round((8 * len(unit) + 10) * z) if unit else 0
+    right = r.right + unit_w
+    # Label and unit are painted, not windows: they fill the space to the neighbour fields in the same line.
+    for c in children(parent) if row is not r else []:
+        q = rect(c)
+        if user32.GetParent(c) != parent or not shown(c) or not q.top < (r.top + r.bottom) // 2 < q.bottom:
+            continue
+        if q.right <= r.left and q.left > row.left + 40 * z:  # not the "use this override" box before the label
+            left = max(left, q.right + max(unit_w, round(4 * z)))
+        elif q.left >= r.right:
+            right = min(right, q.left - round(4 * z))
+    pad, clip = round(5 * z), view_clip(h, top)
+    return (max(left - pad, clip[0]), max(r.top - pad, clip[1]), min(right + pad, clip[2]), min(r.bottom + pad, clip[3]))
+
+
+class SettingFrame:
+    """Frame window around one field, shown by its own thread for some seconds. One frame at a time."""
+    COLOR = 0x5A00FF  # 0xBBGGRR: strong pink-red, not used by PrusaSlicer itself
+    _active = None
+    _proc = None
+
+    def __init__(self, h, top, seconds, unit=None):
+        self.h, self.top, self.seconds, self.unit = h, top, seconds, unit
+        self.stop, self.drawn, self.error = threading.Event(), threading.Event(), None
+        if SettingFrame._active:
+            SettingFrame._active.stop.set()
+        SettingFrame._active = self
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    @classmethod
+    def _class(cls_):
+        """Register the window class once (background = frame colour, so nothing has to be painted)."""
+        if cls_._proc is None:
+            class WNDCLASS(ctypes.Structure):
+                _fields_ = [("style", wt.UINT), ("proc", WndProc), ("cls_extra", ctypes.c_int), ("wnd_extra", ctypes.c_int),
+                            ("instance", VP), ("icon", VP), ("cursor", VP), ("brush", VP), ("menu", wt.LPCWSTR), ("name", wt.LPCWSTR)]
+            cls_._proc = WndProc(lambda h, msg, w, l: user32.DefWindowProcW(h, msg, w, l))  # must stay referenced
+            wc = WNDCLASS(proc=cls_._proc, instance=kernel32.GetModuleHandleW(None),
+                          brush=gdi32.CreateSolidBrush(cls_.COLOR), name="SliceMateFrame")
+            user32.RegisterClassW(ctypes.byref(wc))
+        return "SliceMateFrame"
+
+    def _covered(self, box):
+        """True while another program lies over the field (the frame must not float on top of it)."""
+        w = user32.WindowFromPoint(wt.POINT((box[0] + box[2]) // 2, (box[1] + box[3]) // 2))
+        pid, own = wt.DWORD(), wt.DWORD()
+        user32.GetWindowThreadProcessId(w, ctypes.byref(pid))
+        user32.GetWindowThreadProcessId(self.top, ctypes.byref(own))
+        return pid.value != own.value
+
+    def _run(self):
+        """Create, blink, follow and close the frame (a window belongs to the thread that made it)."""
+        w = None
+        try:
+            # Topmost, click-through, layered, no taskbar button, never active.
+            w = user32.CreateWindowExW(0x8 | 0x20 | 0x80000 | 0x80 | 0x08000000, self._class(), "SliceMate frame",
+                                       0x80000000, 0, 0, 1, 1, None, None, kernel32.GetModuleHandleW(None), None)
+            if not w:
+                raise RuntimeError(f"frame window could not be created (error {ctypes.get_last_error()})")
+            user32.SetLayeredWindowAttributes(w, 0, 255, 2)
+            t0, last, visible, msg = time.monotonic(), None, False, wt.MSG()
+            while not self.stop.is_set() and time.monotonic() - t0 < self.seconds:
+                while user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
+                    user32.DispatchMessageW(ctypes.byref(msg))
+                if not shown(self.h):
+                    if user32.IsWindow(self.h) and user32.IsIconic(self.top):
+                        user32.ShowWindow(w, 0)
+                        visible = False
+                        time.sleep(0.1)
+                        continue
+                    break  # the user went to another page or closed PrusaSlicer
+                box, t = frame_box(self.h, self.top, self.unit), time.monotonic() - t0
+                # It blinks the whole time (0.4 s on, 0.2 s off), then it is gone.
+                want = t % 0.6 < 0.4 and box[2] - box[0] > 10 and box[3] - box[1] > 10 and not self._covered(box)
+                if want and box != last:
+                    b = max(3, round(4 * (user32.GetDpiForWindow(self.h) or 96) / 96))
+                    bw, bh = box[2] - box[0], box[3] - box[1]
+                    outer, inner = gdi32.CreateRectRgn(0, 0, bw + 2 * b, bh + 2 * b), gdi32.CreateRectRgn(b, b, b + bw, b + bh)
+                    gdi32.CombineRgn(outer, outer, inner, 4)  # RGN_DIFF: outside minus inside = only the frame
+                    gdi32.DeleteObject(inner)
+                    user32.SetWindowPos(w, None, box[0] - b, box[1] - b, bw + 2 * b, bh + 2 * b, 0x10 | 0x4)  # no activate, keep order
+                    user32.SetWindowRgn(w, outer, True)  # Windows owns the region from here on
+                    last = box
+                if want != visible:
+                    user32.ShowWindow(w, 8 if want else 0)  # show without activating / hide
+                    visible = want
+                    if want:
+                        self.box = box
+                        self.drawn.set()
+                time.sleep(0.05)
+        except Exception as e:
+            self.error = str(e)
+        finally:
+            if w:
+                user32.DestroyWindow(w)
+            self.drawn.set()
+
+
 class NotRunning(RuntimeError):
     """PrusaSlicer main window not found."""
 
@@ -2458,6 +2740,49 @@ class Slicer:
     def _matches(self, kind, actual, wanted):
         """Does the read-back value equal the requested one (checkbox: on/off, else same())?"""
         return actual == ("on" if truthy(wanted) else "off") if kind == "check" else self.same(actual, wanted)
+
+    TAB_LABELS = {"print": "Print Settings", "filament": "Filaments", "printer": "Printers"}  # as in the top bar of 2.9.8
+
+    def show(self, key, tab=None, seconds=5, switch_mode=False):
+        """Learning mode: open the page of a setting and draw a frame around it. Changes no value and
+        stays on the page. A setting hidden by the GUI mode is only reported, unless switch_mode."""
+        k, e = manual_entry(key)
+        need, cur = self.MANUAL_MODE.get((e or {}).get("mode", "simple"), 0), self.current_mode()
+        if e and "gui" in e and cur and self.MODES.index(cur) < need:
+            if not switch_mode:
+                return {"ok": False, "key": k, "label": e.get("label"), "hidden_in_mode": cur, "needs_mode": self.MODES[need],
+                        "error": f"'{e.get('label') or k}' is hidden in {cur} mode; it needs {self.MODES[need]} mode",
+                        "next": "ask the user: switch the mode with the button at the top right, or repeat with switch_mode=true "
+                                "(the mode then stays switched)"}
+            self.set_mode(self.MODES[need])
+        h, kind = self.locate(key, tab)
+        # In front of other windows, but without taking the keyboard focus: topmost and back.
+        for z in (-1, -2):
+            user32.SetWindowPos(self.main, z, 0, 0, 0, 0, 0x1 | 0x2 | 0x10)
+        if not into_view(h, self.main):
+            time.sleep(0.2)
+            if not into_view(h, self.main):
+                raise RuntimeError(f"'{key}' was found, but could not be scrolled into view")
+        page = self.current_page()
+        shown_tab = self.where(key).get("tab")
+        seconds = max(3, min(float(seconds), 60))
+        f = SettingFrame(h, self.main, seconds, (e or {}).get("unit"))
+        f.drawn.wait(3)
+        r = {"ok": f.error is None and hasattr(f, "box"), "key": k or key, "label": (e or {}).get("label"),
+             "path": " > ".join(x for x in (self.TAB_LABELS.get(shown_tab), page, (e or {}).get("label")) if x),
+             "value": self.read(h, kind), "enabled": is_enabled(h), "frame_seconds": seconds, "changed": "nothing",
+             "description": (e or {}).get("description"), "unit": (e or {}).get("unit")}
+        if (e or {}).get("claude_note"):
+            r["claude_note"] = e["claude_note"]
+        if not r["enabled"]:
+            # Overrides on the filament tab have their own check box in front of the label.
+            r["enabled_when"] = ("tick the box in front of the label first (without it the printer's value is used)"
+                                 if page == "Filament Overrides" else
+                                 (e or {}).get("enabled_when") or "greyed out: another setting switches it off")
+        if not r["ok"]:
+            r["error"] = f.error or "the page is open, but the frame could not be shown (PrusaSlicer covered by another window?)"
+        self.frame = f
+        return r
 
     def get(self, key, tab=None):
         """Read one setting; switches the GUI mode up if needed and always switches it back."""
@@ -6259,6 +6584,9 @@ def diagnose_defect(defect, current=None, feedback=None):
     if batch:
         out["proposed_batch"] = batch
         out["next_step"] = "show the proposals; after the user's OK: set_settings(proposed_batch) (dry_run first)"
+    if key in PROBLEM_TESTS:
+        out["tests"] = [{"test": t, "why": why, "start": f"calibration_cycle(action='start', level='{t}')"} for t, why in PROBLEM_TESTS[key]]
+        out["tests_note"] = "a small test print finds the value instead of guessing it: offer the first one"
     if feedback:
         out["seen_before"] = [{k: f.get(k) for k in ("created", "project", "rating", "issues", "settings") if f.get(k)}
                               for f in feedback[:3]]
@@ -9083,9 +9411,28 @@ def _preset_value(key, value, cfg):
     return to_ini_value(key, value, cfg.get(key, e.get("builtin_default")))
 
 
-def filament_preset_create(name, base, changes=None, notes=None, confirm=False, base_dir=None):
+def add_pressure_advance(gcode, value, nozzle_mm, high_flow=None):
+    """(start_filament_gcode in ini notation with a line for this nozzle at its end, that line). The preset's
+    own text stays as it is: Prusa writes M572 in several forms, some nested, and the last M572 wins. A
+    line from an earlier calibration of the same nozzle is replaced. high_flow None = unknown to the config."""
+    value, nozzle_mm = to_float(value, "pressure_advance"), to_float(nozzle_mm, "nozzle")
+    if not 0 <= value <= CALIB_MAX_PA:
+        raise ValueError(f"pressure advance must be 0-{CALIB_MAX_PA}")
+    cond = f"nozzle_diameter[filament_extruder_id]=={nozzle_mm:g}"
+    if high_flow is not None:
+        cond += f" and {'' if high_flow else '!'}nozzle_high_flow[filament_extruder_id]"
+    line = f"{{if {cond}}}M572 S{value:g}{{endif}} {CALIB_PA_MARK}"
+    g = str(gcode or "").strip()
+    g = g[1:-1] if len(g) > 1 and g[0] == g[-1] == '"' else g.replace("\\", "\\\\").replace('"', '\\"')
+    g = re.sub(r"(?:\\n)?" + re.escape(f"{{if {cond}}}M572 S") + r"[\d.]+" + re.escape(f"{{endif}} {CALIB_PA_MARK}"), "", g)
+    return f'"{g}{"" if not g or g.endswith(chr(92) + "n") else chr(92) + "n"}{line}"', line
+
+
+def filament_preset_create(name, base, changes=None, notes=None, confirm=False, base_dir=None, pressure_advance=None, check=None):
     """New user filament preset <name> = complete copy of base (user or system preset) + changes
-    (GUI values) + notes. Without confirm only the plan. Never overwrites or changes a preset."""
+    (GUI values) + notes. Without confirm only the plan. Never overwrites or changes a preset.
+    pressure_advance = (value, nozzle mm, high flow yes / no / None): one more line in the start G-code.
+    check(config) runs before anything is written and may stop it with {"ok": False, ...}."""
     root = Path(base_dir) if base_dir else Path(os.environ.get("APPDATA", "")) / "PrusaSlicer"
     folder = root / "filament"
     if not folder.is_dir():
@@ -9107,11 +9454,18 @@ def filament_preset_create(name, base, changes=None, notes=None, confirm=False, 
             new[k], diff[k] = ini, {"base": cfg.get(k), "new": ini}
     if errors:
         return {"ok": False, "errors": errors}
+    expect = {k: d["new"] for k, d in diff.items()}
+    added = None
+    if pressure_advance is not None:
+        new["start_filament_gcode"], added = add_pressure_advance(cfg.get("start_filament_gcode"), *pressure_advance)
+        expect["start_filament_gcode"] = new["start_filament_gcode"]
     if notes is not None:
         t = str(notes).replace("\\", "\\\\").replace('"', '\\"').replace("\r", "").replace("\n", "\\n")
         new["filament_notes"] = f'"{t}"'
     new.update(inherits=parent, filament_settings_id='""')
     plan = {"name": name, "base": base, "base_kind": kind, "changes": diff, "file": str(folder / f"{name}.ini")}
+    if added:
+        plan["added_to_start_gcode"] = added
     if not confirm:
         return {"ok": True, "needs_confirmation": True, **plan,
                 "note": "nothing written yet: show the plan, then call again with confirm=true after the user's OK"}
@@ -9122,22 +9476,25 @@ def filament_preset_create(name, base, changes=None, notes=None, confirm=False, 
     with tempfile.TemporaryDirectory() as td:
         t = Path(td) / "preset.ini"
         t.write_text(text_, encoding="utf-8", newline="\n")
-        chk = validate_ini(t, {k: d["new"] for k, d in diff.items()})
+        chk = validate_ini(t, expect)
     if not chk.get("ok") and not chk.get("skipped"):
         return {"ok": False, "error": "PrusaSlicer did not accept the preset: nothing written", "validation": chk, **plan}
+    tested = check(new) if check else {}
+    if not tested.get("ok", True):
+        return {**tested, "error": f"{tested.get('error')}: preset not written", **plan}
     with open(folder / f"{name}.ini", "x", encoding="utf-8", newline="\n") as fh:  # "x": fails if the file exists
         fh.write(text_)
-    return {"ok": True, **plan, "validation": chk,
+    return {"ok": True, **tested, **plan, "validation": chk,
             "note": "PrusaSlicer shows the new preset after its next start; save the open project first"}
 
 
 # =============================================================================================
-# Calibration tests (v2.3.0): max flow, temperature, ironing
+# Calibration tests (v2.3.0): max flow, temperature, ironing; pressure advance (v2.5.0)
 # =============================================================================================
 # One file per test, sliced headless with the user's own config (newest export by default) and then
 # adjusted per height: the flow tower gets a new speed for every step (flow = speed x cross-section,
 # computed from PrusaSlicer's own extrusion, never by a printer-wide M220 that could stay active), the
-# temperature tower an M104. Ironing uses per-object settings instead. Every step is measured again in
+# temperature tower an M104, the pressure advance tower an M572. Ironing uses per-object settings instead. Every step is measured again in
 # the finished file, and a .json with the steps is written next to it for calibration_read.
 
 
@@ -9179,7 +9536,7 @@ def _steps(start, end, step, what):
     n = int(abs(b - a) / s + 1e-6) + 1
     if not 2 <= n <= 16:
         raise ValueError(f"{what}: {n} steps; 2 to 16 are possible (change start / end / step)")
-    return [round(a + (s if b > a else -s) * k, 3) for k in range(n)]
+    return [round(a + (s if b > a else -s) * k, 4) for k in range(n)]
 
 
 def flow_tower(n, step_h):
@@ -9191,6 +9548,107 @@ def flow_tower(n, step_h):
         z += step_h
     rings.append((z, 0.0))
     return loft([(h, rounded_rect(110, 40, 12, g)) for h, g in rings]), z
+
+
+def pressure_tower(n, step_h):
+    """Mesh of the pressure advance tower: 90 x 50 mm box with sharp corners, a small ridge at every step border."""
+    rings, z = [(0.0, 0.0)], CALIB_BASE_H
+    for k in range(n):
+        # Smaller than on the flow tower: a wider ridge makes the slicer fill the wall there.
+        rings += [(z - 0.4, 0.0), (z, 0.4), (z + 0.4, 0.0)]
+        z += step_h
+    rings.append((z, 0.0))
+    return loft([(h, [(-45 - g, -25 - g), (45 + g, -25 - g), (45 + g, 25 + g), (-45 - g, 25 + g)]) for h, g in rings]), z
+
+
+def frame(w, d, t, h):
+    """Mesh of a flat rectangular frame (outer size w x d, bar width t)."""
+    ring = lambda x, y: [(-x, -y), (x, -y), (x, y), (-x, y)]
+    a, b, out = ring(w / 2, d / 2), ring(w / 2 - t, d / 2 - t), []
+
+    def quad(p, q, r_, s):
+        out.extend([(p, q, r_), (p, r_, s)])
+    for i in range(4):
+        j = (i + 1) % 4
+        quad((*a[i], h), (*a[j], h), (*b[j], h), (*b[i], h))  # top
+        quad((*b[i], 0), (*b[j], 0), (*a[j], 0), (*a[i], 0))  # bottom
+        quad((*a[i], 0), (*a[j], 0), (*a[j], h), (*a[i], h))  # outside
+        quad((*b[j], 0), (*b[i], 0), (*b[i], h), (*b[j], h))  # inside
+    return out
+
+
+def pressure_lines(vals, cx, cy, z, area, per_mm, fast, accel, retract, speeds, hop=0.6):
+    """(G-code lines, [(x0, y, value)]) of the pressure advance line test around (cx, cy): one line per value,
+    slow - fast - slow, its value in thousandths next to it, ticks at the speed changes. per_mm = filament
+    per mm of line; starts and ends retracted, relative E."""
+    c, out, rows = CALIB_LINES, [], []
+    travel, back, forth = speeds
+    total = 2 * c["slow"] + c["fast"]
+    x0, y0 = cx - (total + 15) / 2, cy - (len(vals) - 1) * c["pitch"] / 2
+
+    def draw(points, speed):
+        """One stroke; speed = one value or one per part."""
+        sp = speed if isinstance(speed, (list, tuple)) else [speed] * (len(points) - 1)
+        (px, py), rest = points[0], points[1:]
+        out.extend([f"G1 X{px:.3f} Y{py:.3f} F{travel * 60:.0f}", f"G1 Z{z:g} F720", f"G1 E{retract:g} F{forth * 60:.0f}"])
+        for (x, y), v in zip(rest, sp):
+            out.append(f"G1 X{x:.3f} Y{y:.3f} E{math.hypot(x - px, y - py) * per_mm:.5f} F{v * 60:.0f}")
+            px, py = x, y
+        out.extend([f"G1 E-{retract:g} F{back * 60:.0f}", f"G1 Z{z + hop:g} F720"])
+    # Marked as walls, so that the layer picture and the risk report see the lines too.
+    out += [";TYPE:External perimeter", f";WIDTH:{(area - math.pi * z * z / 4) / z + z:.3f}", f"M204 P{accel:g}", f"G1 Z{z + hop:g} F720"]
+    ya, yb = y0 - 5, y0 + (len(vals) - 1) * c["pitch"] + 5
+    for x in (x0 + c["slow"], x0 + c["slow"] + c["fast"]):
+        for y in (ya, yb):
+            draw([(x, y - 1.7), (x, y + 1.7)], c["slow_speed"])
+    for k, v in enumerate(vals):
+        y = y0 + k * c["pitch"]
+        label = f"{round(v * 1000)}"
+        out.append(f"M572 S{v:g} ; SliceMate line {label}")
+        draw([(x0, y), (x0 + c["slow"], y), (x0 + c["slow"] + c["fast"], y), (x0 + total, y)], [c["slow_speed"], fast, c["slow_speed"]])
+        rows.append((x0, y, v))
+        for i, ch in enumerate(label):
+            for line in CALIB_DIGITS[ch]:
+                draw([(x0 + total + 4 + 4.0 * i + 2.6 * a, y - 2.2 + 4.4 * b) for a, b in line], c["slow_speed"])
+    return out, rows
+
+
+def insert_lines(src, dest, block):
+    """Copy a sliced G-code with block after the last printed layer, before the end G-code. The pressure advance
+    of the start G-code is set again after it (else 0) if the end G-code does not."""
+    lines = Path(src).read_text(encoding="utf-8", errors="replace").split("\n")
+    top = next(i for i, ln in enumerate(lines) if ln.startswith(";LAYER_CHANGE"))
+    moves = [i for i, ln in enumerate(lines) if re.match(r"G[123] [^;]*[XY][^;]*E\.?\d", ln)]
+    at = next((i for i in range(moves[-1], len(lines)) if lines[i].startswith(";TYPE:Custom")), None)
+    if at is None:
+        raise ValueError("end G-code not found in the sliced file")
+    own = [ln[5:].split(";")[0].strip() for ln in lines[:top] if ln.startswith("M572 ")]
+    # At this point the slicer has retracted; the block starts and ends the same way.
+    if not any(ln.startswith("M572 ") for ln in lines[at:]):
+        block = block + [f"M572 {own[-1] if own else 'S0'} ; SliceMate: value from before the test"]
+    Path(dest).write_text("\n".join(lines[:at] + block + lines[at:]), encoding="utf-8", newline="\n")
+
+
+def measure_lines(path, rows, fil_area):
+    """[(pressure advance, [(length, speed, mm2)])] that the finished file really prints for rows (x0, y, value)."""
+    got, pa, moves = [[set(), []] for _ in rows], None, {}
+    total = 2 * CALIB_LINES["slow"] + CALIB_LINES["fast"]
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        text_ = fh.read().split("\n")
+    for m in gcode_moves(text_):
+        moves[m.line] = m
+    for n, ln in enumerate(text_, 1):
+        if ln.startswith("M572 "):
+            q = re.search(r" S([\d.]+)", ln.split(";")[0])
+            pa = float(q.group(1)) if q else pa
+        m = moves.get(n)
+        if m is None or m.de <= 0 or m.length < 5 or abs(m.dy) > 1e-6:
+            continue
+        for (x0, y, _), g in zip(rows, got):
+            if abs(m.y - y) < 0.01 and x0 - 0.01 <= m.x - m.dx and m.x <= x0 + total + 0.01:
+                g[0].add(pa)
+                g[1].append((round(m.length, 2), round(m.f / 60, 1), round(m.de * fil_area / m.length, 4)))
+    return [(next(iter(a)) if len(a) == 1 else None, b) for a, b in got]
 
 
 def temperature_tower(n, step_h):
@@ -9208,19 +9666,193 @@ def temperature_tower(n, step_h):
     return out, top
 
 
-def ironing_tile(number):
-    """Tile 26 x 26 x 3 mm with <number> notches in the front edge, so it can be told apart."""
+def ironing_tile(number, h=3.0):
+    """Tile 26 x 26 x h mm with <number> notches in the front edge, so it can be told apart."""
     pts = [(0.0, 0.0)]
     for k in range(number):
         x = 2.0 + k * 2.6
         pts += [(x, 0.0), (x, 1.2), (x + 1.2, 1.2), (x + 1.2, 0.0)]
     pts += [(26.0, 0.0), (26.0, 26.0), (0.0, 26.0)]
-    return loft([(0.0, pts), (3.0, pts)])
+    return loft([(0.0, pts), (h, pts)])
+
+
+def cut_box(x0, y0, x1, y1, z1, z0=0.0, k=1.5, c=0.8):
+    """Closed box from z0 to z1 with chamfered upright corners (k) and a chamfered top edge (c), on the bed also the
+    bottom one. z0 > 0: it stands inside another body, so the two share no corner."""
+    def ring(i):
+        a, b, d, e = x0 + i, y0 + i, x1 - i, y1 - i
+        return [(a + k, b), (d - k, b), (d, b + k), (d, e - k), (d - k, e), (a + k, e), (a, e - k), (a, b + k)]
+    return loft(([(0.0, ring(c)), (c, ring(0))] if z0 == 0 else [(z0, ring(0))]) + [(z1 - c, ring(0)), (z1, ring(c))])
+
+
+def retraction_posts(n, step_h, gap=30.0, side=12.0):
+    """Two posts on a foot, a groove at the start of every section. The nozzle crosses the gap in every layer."""
+    top = CALIB_BASE_H + n * step_h
+    x, w = gap / 2, gap / 2 + side
+    out = box_tris(-w - 6, -11, 0, w + 6, 11, CALIB_BASE_H)
+    for a, b in ((-w, -x), (x, w)):
+        out += box_tris(a + 0.4, -side / 2 + 0.4, 1, b - 0.4, side / 2 - 0.4, top)
+        for i in range(n):
+            z = CALIB_BASE_H + i * step_h
+            out += box_tris(a, -side / 2, z + 0.4, b, side / 2, z + step_h)
+    return out, top
+
+
+def shrinkage_part(size=140.0, tall=120.0):
+    """L with 15 mm wide arms, tested 2026-12-25: a 20 mm block on every arm (short measure), 20 mm high posts at the
+    ends, a tall post with ribs in the corner. Long minus short cancels the constant error of the walls. Every measured
+    face is 15 mm high or more (the slider of a caliper needs 5 mm above the table) with 25 mm free beside the blocks.
+    Returns (mesh, position of the blocks)."""
+    a = round((45 + size - 15 - 20) / 2, 1)
+
+
+    def ell(i, k=1.5, w=15):  # outline of the L, i = inwards
+        n = size - i
+        return [(i + k, i), (n - k, i), (n, i + k), (n, w - i - k), (n - k, w - i), (w - i, w - i), (w - i, n - k), (w - i - k, n),
+                (i + k, n), (i, n - k), (i, i + k)]
+    out = loft([(0.0, ell(0.8)), (0.8, ell(0)), (4.2, ell(0)), (5.0, ell(0.8))])
+    out += cut_box(a, 1, a + 20, 29, 15) + cut_box(1, a, 29, a + 20, 15)
+    out += cut_box(size - 15, 0, size, 15, 20, 1.0) + cut_box(0, size - 15, 15, size, 20, 1.5) + cut_box(0, 0, 15, 15, tall or 20, 2.0)
+    if tall:
+        for f in (lambda x, y: (x, y), lambda x, y: (y, x)):
+            low, up = [[f(x, y) for x, y in ((12, 4), (e, 4), (e, 11), (12, 11))] for e in (45, 15)]
+            if f(1, 0) == (0, 1):  # mirrored: keep the outline counter-clockwise
+                low, up = low[::-1], up[::-1]
+            out += loft([(4.0, low), (5.0, low), (35.0, up)])
+    # Marks on top of the arms: one bar = X, two bars = Y.
+    m = (a + 20 + size - 15) / 2
+    out += box_tris(m - 1, 4, 4, m + 1, 11, 5.6)
+    for d in (-3, 3):
+        out += box_tris(4, m + d - 1, 4, 11, m + d + 1, 5.6)
+    return out, a
+
+
+def retraction_events(lines):
+    """[(z, [line numbers that pull back], pulled mm, line number that gives back or None)] of the print itself (relative E,
+    without start and end G-code). A wipe pulls back in several moves, they belong together."""
+    out, cur, z, on = [], None, 0.0, False
+    for i, ln in enumerate(lines):
+        if ln.startswith(";Z:"):
+            z, on = float(ln[3:]), True
+        elif on and ln.startswith(";TYPE:Custom"):
+            break
+        elif on and ln[:2] in ("G1", "G2", "G3"):
+            q = re.match(r"G[123] (?:[^;]*? )?E(-?\d*\.?\d+)", ln)
+            e = float(q.group(1)) if q else 0.0
+            if e < 0:
+                cur = cur or [z, [], 0.0, None]
+                cur[1].append(i)
+                cur[2] -= e
+            elif e > 0 and cur:
+                cur[3] = i
+                out.append(tuple(cur))
+                cur = None
+    return out + ([tuple(cur)] if cur else [])
+
+
+def set_retractions(src, dest, bands):
+    """Copy a sliced G-code; every retraction that starts inside a band (z_from, z_to, mm) gets that length, pulled
+    back and given back alike. Paths, speeds and the printed filament stay."""
+    lines = Path(src).read_text(encoding="utf-8", errors="replace").split("\n")
+    put = lambda i, f: lines.__setitem__(i, re.sub(r"E(-?\d*\.?\d+)", lambda q: f"E{f(float(q.group(1))):.5f}", lines[i], count=1))
+    for z, back, mm, give in retraction_events(lines):
+        v = next((v for a, b, v in bands if a < z <= b + 1e-6), None)
+        if v is None:
+            continue
+        for i in back:
+            put(i, lambda e: e * v / mm)
+        if give is not None:
+            put(give, lambda e: e - mm + v)  # keeps an extra amount set in the profile
+    Path(dest).write_text("\n".join(lines), encoding="utf-8", newline="\n")
+
+
+def measure_retractions(path, bands):
+    """Per band (length, number of retractions) found in the file; length None if they are not all alike."""
+    got = [collections.Counter() for _ in bands]
+    for z, back, mm, give in retraction_events(Path(path).read_text(encoding="utf-8", errors="replace").split("\n")):
+        i = next((i for i, (a, b, _) in enumerate(bands) if a < z <= b + 1e-6), None)
+        if i is not None:
+            got[i][round(mm, 3)] += 1
+    return [(next(iter(c)) if len(c) == 1 else None, sum(c.values())) for c in got]
+
+
+def measure_outline(path, x0, y0, size, block):
+    """Sizes of the sliced shrinkage part in the order of the reading: outer edge of the outer walls 7 to 13 mm above
+    the bed, heights = last printed layer there."""
+    box = {k: [9e9, -9e9] for k in ("xl", "xs", "yl", "ys", "wx", "wy")}
+    top = {"tall": 0.0, "px": 0.0, "py": 0.0}
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        for m in gcode_moves(fh):
+            if not _printing(m) or m.feature == "Skirt/Brim":
+                continue
+            x, y = m.x - x0, m.y - y0
+            for k, inside in (("tall", x < 15 and y < 15), ("px", x > size - 15), ("py", y > size - 15)):
+                if inside:
+                    top[k] = max(top[k], m.z)
+            if m.feature != "External perimeter" or not 7 < m.z < 13:
+                continue
+            for px, py in ((x, y), (x - m.dx, y - m.dy)):
+                for k, v, inside in (("xl", px, py < 15), ("yl", py, px < 15), ("xs", px, py > 16 and px > 30), ("ys", py, px > 16 and py > 30),
+                                     ("wx", py, px > size - 15), ("wy", px, py > size - 15)):
+                    if inside:
+                        box[k][0], box[k][1] = min(box[k][0], v - m.width / 2), max(box[k][1], v + m.width / 2)
+    s = {k: b - a for k, (a, b) in box.items()}
+    return [round(v, 3) for v in (s["xl"], s["xs"], s["yl"], s["ys"], top["tall"], top["px"], top["py"], s["wx"], s["wy"])]
+
+
+def shrinkage_from(values, size, tall):
+    """Shrinkage in % from caliper values (order as in CALIB_READ). Long minus short per axis. The blocks read too large
+    easily (caliper at an angle, seam); if they do not fit the posts, the posts are the short measure."""
+    v = [None if x is None else to_float(x, "values") for x in values]
+    n, short = 9 if tall else 6, 6 if tall else 4
+    if len(v) not in (short, n) or any(x is None for x in v):
+        raise ValueError(f"values: {short} or {n} numbers in the order of the instructions" + ("" if tall else " (without 5 to 7)"))
+    if tall:
+        z, xy, w = v[4:7], v[:4], v[7:9] if len(v) == 9 else None
+    else:
+        z, xy, w = None, v[:4], v[4:6] if len(v) == 6 else None
+    want = [size, 20, size, 20] + ([tall, 20] if tall else [])
+    for x, t in zip(xy + (z[:2] if z and len(z) > 1 else z or []), want):
+        if abs(x - t) > max(1.0, 0.03 * t):
+            raise ValueError(f"{x:g} mm does not fit the target {t:g} mm: check the order of the values")
+    out, notes = {}, []
+    # The width of the X arm post is measured in Y and the other way round.
+    for ax, long_, block, post in (("X", xy[0], xy[1], w and w[1]), ("Y", xy[2], xy[3], w and w[0])):
+        ref, t = block, 20.0
+        if post and abs((block - 20) - (post - 15)) > 0.08:
+            ref, t = post, 15.0
+            notes.append(f"{ax}: the block ({block:g}) does not fit the post ({post:g}), the post was used; measure the block again and take the "
+                         "smallest value")
+        out[ax] = ((size - t) - (long_ - ref)) / (size - t) * 100
+        out[ax + "_range"] = CALIB_READING * math.sqrt(2) / (size - t) * 100
+    if z:
+        ref = sum(z[1:]) / len(z[1:])
+        out["Z"] = ((tall - 20) - (z[0] - ref)) / (tall - 20) * 100
+        out["Z_range"] = CALIB_READING * math.sqrt(2) / (tall - 20) * 100
+        if len(z) > 2 and abs(z[1] - z[2]) > 0.05:
+            notes.append(f"the two short posts differ ({z[1]:g} / {z[2]:g}): brim left on the bottom?")
+    xy_val = (out["X"] + out["Y"]) / 2
+    xy_rng = max(out["X_range"] / math.sqrt(2), abs(out["X"] - out["Y"]) / 2)
+    rows = [{"direction": "XY", "shrinkage_pct": round(xy_val, 2), "range_95": [round(xy_val - xy_rng, 2), round(xy_val + xy_rng, 2)],
+             "X": round(out["X"], 2), "Y": round(out["Y"], 2)}]
+    if z:
+        rows.append({"direction": "Z", "shrinkage_pct": round(out["Z"], 2), "range_95": [round(out["Z"] - out["Z_range"], 2), round(out["Z"] + out["Z_range"], 2)]})
+    if abs(out["X"] - out["Y"]) > 0.15:
+        notes.append("X and Y differ clearly: that points to the printer or the measuring, PrusaSlicer has only one value for both")
+    settings = {}
+    for row, key in zip(rows, ("filament_shrinkage_compensation_xy", "filament_shrinkage_compensation_z")):
+        # Only what the caliper really shows: with 0 inside the range the compensation stays off.
+        proven = row["range_95"][0] > 0
+        row["recommended"] = f"{row['shrinkage_pct'] if proven else 0:g}%"
+        row["why"] = "clearly measured" if proven else "part is not smaller than the model" if row["shrinkage_pct"] <= 0 else "within the accuracy of the caliper: leave it off"
+        settings[key] = row["recommended"]
+    return rows, settings, notes
 
 
 def rewrite_steps(src, dest, bands, kind, fil_area):
     """Copy a sliced tower with the values of bands [(z_from, z_to, value)] applied. flow: the speed
-    lines ('G1 F...') of the walls; temperature: M104 at the first layer of a band."""
+    lines ('G1 F...') of the walls; temperature: M104, pressure_advance: M572 at the first layer of a band.
+    After a pressure advance test the file's own value (else 0) is set again if its end G-code does not."""
     # Pass 1: filament per mm of the walls, per layer (needed to turn a flow into a speed).
     per_mm = {}
     if kind == "max_flow":
@@ -9234,6 +9866,7 @@ def rewrite_steps(src, dest, bands, kind, fil_area):
         per_mm = {k: v[0] / v[1] * fil_area for k, v in acc.items()}
     band_of = lambda z: next((i for i, (a, b, _) in enumerate(bands) if a < z <= b + 1e-6), None)
     layer, feat, cur, last, wait = 0, "", None, None, False
+    own_pa, reset = "S0", kind != "pressure_advance"
     with open(src, encoding="utf-8", errors="replace") as fh, open(dest, "x", encoding="utf-8", newline="\n") as out:
         for ln in fh:
             if ln.startswith(";LAYER_CHANGE"):
@@ -9250,14 +9883,78 @@ def rewrite_steps(src, dest, bands, kind, fil_area):
             if wait and kind == "temperature" and cur is not None and cur != last:
                 out.write(f"M104 S{bands[cur][2]:g} ; SliceMate step {cur + 1}\n")
                 last = cur
+            elif wait and kind == "pressure_advance" and cur is not None and cur != last:
+                out.write(f"M572 S{bands[cur][2]:g} ; SliceMate step {cur + 1}\n")
+                last = cur
+            elif not reset and ln.startswith("M572 "):
+                own_pa, reset = (ln[5:].split(";")[0].strip(), False) if last is None else (own_pa, True)
+            elif not reset and last is not None and ln.startswith("; filament used [mm]"):
+                out.write(f"M572 {own_pa} ; SliceMate: value from before the test\n")
+                reset = True
             wait = False
+        if not reset:
+            out.write(f"M572 {own_pa} ; SliceMate: value from before the test\n")
+
+
+def scale_tiles(src, dest, boxes, factors):
+    """Copy a sliced G-code with the extruded amount inside each box (x0, y0, x1, y1) times its factor, from the
+    second layer on (the first one must stick the same everywhere). Speeds, paths and retractions stay."""
+    lines = Path(src).read_text(encoding="utf-8", errors="replace").split("\n")
+    for m in gcode_moves(lines):
+        if m.layer < 2 or m.de <= 0 or not (m.dx or m.dy):
+            continue
+        i = next((k for k, b in enumerate(boxes) if b[0] <= m.x <= b[2] and b[1] <= m.y <= b[3]), None)
+        if i is not None:
+            code, c, note = lines[m.line - 1].partition(";")
+            lines[m.line - 1] = re.sub(r"E(\d*\.?\d+)", lambda q: f"E{float(q.group(1)) * factors[i]:.5f}", code) + c + note
+    Path(dest).write_text("\n".join(lines), encoding="utf-8", newline="\n")
+
+
+def measure_tiles(path, boxes):
+    """[(filament of the first layer, filament of the other layers)] in mm per box."""
+    out = [[0.0, 0.0] for _ in boxes]
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        for m in gcode_moves(fh):
+            if m.layer and m.de > 0 and (m.dx or m.dy):
+                i = next((k for k, b in enumerate(boxes) if b[0] <= m.x <= b[2] and b[1] <= m.y <= b[3]), None)
+                if i is not None:
+                    out[i][m.layer > 1] += m.de
+    return out
+
+
+def set_pressure_advance(path, value):
+    """Print a sliced ASCII G-code with this pressure advance: the M572 lines before the first layer get
+    the value; without one it is added there and set back to 0 at the end."""
+    lines = Path(path).read_text(encoding="utf-8", errors="replace").split("\n")
+    top = next(i for i, ln in enumerate(lines) if ln.startswith(";LAYER_CHANGE"))
+    own = [i for i in range(top) if lines[i].startswith("M572 ")]
+    for i in own:
+        lines[i] = f"M572 S{value:g} ; SliceMate: calibration result"
+    if not own:
+        end = next((i for i, ln in enumerate(lines) if ln.startswith("; filament used [mm]")), len(lines))
+        lines.insert(end, "M572 S0 ; SliceMate: back to the default")
+        lines.insert(top, f"M572 S{value:g} ; SliceMate: calibration result")
+    Path(path).write_text("\n".join(lines), encoding="utf-8", newline="\n")
 
 
 def measure_steps(path, bands, kind, fil_area):
     """What the finished file really does per band: median wall flow (mm3/s) and speed, or the
-    temperature commanded there."""
+    temperature / pressure advance active there (None if a band has several pressure advance values)."""
     got = [[] for _ in bands]
     band_of = lambda z: next((i for i, (a, b, _) in enumerate(bands) if a < z <= b + 1e-6), None)
+    if kind == "pressure_advance":  # the value that is active at every printed move of a band
+        z, val = None, None
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for ln in fh:
+                if ln.startswith(";Z:"):
+                    z = float(ln[3:])
+                elif ln.startswith("M572 "):
+                    m = re.search(r" S([\d.]+)", ln.split(";")[0])
+                    val = float(m.group(1)) if m else val
+                elif z is not None and re.match(r"G[123] [^;]*[XY][^;]*E\.?\d", ln) and band_of(z) is not None:
+                    if val not in got[band_of(z)]:
+                        got[band_of(z)].append(val)
+        return [(g[0], None) if len(g) == 1 else (None, None) for g in got]
     if kind == "temperature":
         z = None
         with open(path, encoding="utf-8", errors="replace") as fh:
@@ -9276,13 +9973,17 @@ def measure_steps(path, bands, kind, fil_area):
 
 
 def calibration_build(kind, start=None, end=None, step=None, temperature=None, config=None, step_height=None,
-                      speeds=None, flows=None, wait_s=110):
+                      speeds=None, flows=None, wait_s=110, found=None):
     """Write a ready-to-print calibration G-code: kind = max_flow (mm3/s, default 15-35 in 2.5 steps),
-    temperature (deg C, default hot to cold around the config's value) or ironing (tiles: speeds x
-    flows). Returns file, steps with heights and how to read the print."""
-    kind = {"flow": "max_flow", "temp": "temperature"}.get(str(kind).lower(), str(kind).lower())
-    if kind not in ("max_flow", "temperature", "ironing"):
-        raise ValueError("kind must be max_flow, temperature or ironing")
+    temperature (deg C, default hot to cold around the config's value), pressure_advance (M572 S in s,
+    default range by nozzle, 0-0.06 for 0.4 mm; pressure_lines = numbered lines on the bed, pressure_advance =
+    tower), flow_tiles (numbered solid tiles with -6 to +6 % filament), retraction (two posts, mm rise per section),
+    shrinkage (L to measure with a caliper; end = arm length, default 140 mm, start = tall post, default 120 mm, 0 = without) or
+    ironing (tiles: speeds x flows). Returns file, steps with heights and how to read the print.
+    found = results of earlier tests that this one is printed with (see calib_found)."""
+    kind = {"flow": "max_flow", "temp": "temperature", "pa": "pressure_lines", "lines": "pressure_lines", "pressure_tower": "pressure_advance", "tiles": "flow_tiles", "stringing": "retraction"}.get(str(kind).lower(), str(kind).lower())
+    if kind not in ("max_flow", "temperature", "pressure_lines", "pressure_advance", "flow_tiles", "retraction", "shrinkage", "ironing"):
+        raise ValueError("kind must be max_flow, temperature, pressure_lines, pressure_advance (tower), flow_tiles, retraction, shrinkage or ironing")
     base = Path(config) if config and Path(config).exists() else \
         (PROFILE_DIR / f"{_safe_name(config)}.ini" if config else latest_gcode())
     cfg, _ = read_config_file(base)
@@ -9300,6 +10001,9 @@ def calibration_build(kind, start=None, end=None, step=None, temperature=None, c
                                           "give config = a G-code / .3mf / .ini sliced for the installed nozzle", "config": str(base)}
         nozzle_check = f"printer and settings: {have:g} mm"
     fil_area = math.pi * (first("filament_diameter", 1.75) / 2) ** 2
+    found = dict(found or {})
+    if temperature is None:
+        temperature = found.get("temperature")
     temp = to_float(temperature, "temperature") if temperature is not None else first("temperature", 215)
     if not 170 <= temp <= CALIB_MAX_TEMP:
         raise ValueError(f"temperature must be 170-{CALIB_MAX_TEMP} deg C")
@@ -9342,7 +10046,79 @@ def calibration_build(kind, start=None, end=None, step=None, temperature=None, c
         mesh, top = temperature_tower(len(vals), h)
         objects = [("temperature_tower", mesh)]
         over = {**common, "temperature": f"{vals[0]:g}", "first_layer_temperature": f"{vals[0]:g}"}
-    else:
+    elif kind in ("pressure_advance", "pressure_lines"):
+        now = active_pressure_advance(base, cfg)
+        lo, hi, inc = pressure_range(plan["nozzle_mm"], now)
+        plan["current_pressure_advance"] = now
+        if start is not None or end is not None:  # own range: a step that fits it
+            lo, hi = lo if start is None else to_float(start, "start"), hi if end is None else to_float(end, "end")
+            inc = max(0.001, math.ceil((hi - lo) / 13 * 1000 - 1e-6) / 1000)
+        vals = _steps(lo, hi, inc if step is None else step, "pressure_advance")
+        if vals[0] > vals[-1] or vals[0] < 0 or vals[-1] > CALIB_MAX_PA:
+            raise ValueError(f"pressure_advance must rise, within 0-{CALIB_MAX_PA}")
+    if kind == "pressure_lines":
+        if any(abs(v * 1000 - round(v * 1000)) > 1e-6 for v in vals):
+            raise ValueError("line test: start and step must be multiples of 0.001 (the lines are numbered in thousandths)")
+        noz = plan["nozzle_mm"]
+        lh = first("first_layer_height", 0.2)
+        lh = lh if 0.1 <= lh <= 0.75 * noz else round(0.4 * noz, 2)
+        plan["layer_height_mm"] = lh
+        size = (2 * CALIB_LINES["slow"] + CALIB_LINES["fast"] + 27, (len(vals) - 1) * CALIB_LINES["pitch"] + 25)
+        objects = [("frame", frame(*size, 3 * noz, lh))]
+        # Printed on the bed, but at the temperature of the other layers: that is what the value is for.
+        over = {**common, "brim_width": "0", "first_layer_height": f"{lh:g}", "temperature": f"{temp:g}", "first_layer_temperature": f"{temp:g}",
+                "perimeters": "2", "fill_density": "0%", "seam_position": "Rear"}
+    elif kind == "pressure_advance":
+        h = h or 5.0
+        mesh, top = pressure_tower(len(vals), h)
+        objects = [("pressure_tower", mesh)]
+        # The user's own speeds, line widths and layer height stay: the corners must look as in a real print.
+        over = {**common, "perimeters": "2", "top_solid_layers": "0", "bottom_solid_layers": "3", "fill_density": "0%", "seam_position": "Rear",
+                "extra_perimeters": "off", "extra_perimeters_on_overhangs": "off", "ensure_vertical_shell_thickness": "Disabled",
+                "scarf_seam_placement": "Nowhere", "enable_dynamic_overhang_speeds": "off", "temperature": f"{temp:g}"}
+        if temperature is not None:
+            over["first_layer_temperature"] = f"{temp:g}"
+    elif kind == "flow_tiles":
+        vals = _steps(-6 if start is None else start, 6 if end is None else end, 2 if step is None else step, "flow_tiles")
+        if vals[0] > vals[-1] or vals[0] < -20 or vals[-1] > 20 or len(vals) > 9:
+            raise ValueError("flow_tiles: change of the flow in %, rising, within -20 to 20, at most 9 tiles")
+        if first("use_relative_e_distances", 1) != 1:
+            raise ValueError("flow_tiles needs relative E distances (Printer Settings > General)")
+        plan["extrusion_multiplier"] = to_float(found.get("extrusion_multiplier") or first("extrusion_multiplier", 1), "extrusion_multiplier")
+        lh = plan["layer_height_mm"]
+        tall = round(first("first_layer_height", 0.2) + max(5, math.ceil(1.2 / lh)) * lh, 3)
+        objects = [(f"tile_{i}", ironing_tile(i, tall)) for i in range(1, len(vals) + 1)]
+        # Solid, so that a wrong amount adds up to the top; the top surface itself as in the user's prints.
+        over = {**common, "brim_width": "0", "temperature": f"{temp:g}", "fill_density": "100%", "fill_pattern": "Rectilinear",
+                "top_solid_layers": "3", "bottom_solid_layers": "3"}
+    elif kind == "retraction":
+        if first("use_relative_e_distances", 1) != 1 or first("use_firmware_retraction", 0) == 1:
+            raise ValueError("retraction needs relative E distances and no firmware retraction (Printer Settings > General)")
+        now = next((x for x in (cfg_num(cfg, "filament_retract_length"), first("retract_length", 0.7)) if x is not None), 0.7)
+        plan["current_retraction"] = now
+        inc = to_float(step, "step") if step is not None else 0.2 if now <= 2 else 0.5
+        lo = max(inc, round(now - inc, 2)) if start is None else to_float(start, "start")
+        vals = _steps(lo, lo + 6 * inc if end is None else end, inc, "retraction")
+        cap = 2.5 if now <= 2 else 8.0  # direct drive: long retractions pull soft filament into the cold end
+        if vals[0] > vals[-1] or vals[0] < 0 or vals[-1] > cap:
+            raise ValueError(f"retraction must rise, within 0-{cap:g} mm for this printer")
+        h = h or 4.0
+        mesh, top = retraction_posts(len(vals), h)
+        objects = [("retraction_posts", mesh)]
+        over = {**common, "brim_width": "0", "temperature": f"{temp:g}", "avoid_crossing_perimeters": "off"}
+    elif kind == "shrinkage":
+        size, tall = 140.0 if end is None else to_float(end, "end"), 120.0 if start is None else to_float(start, "start")
+        if not 100 <= size <= 200 or tall and not 60 <= tall <= 220:
+            raise ValueError("shrinkage: end = arm length 100-200 mm, start = height of the tall post 60-220 mm or 0")
+        bed = bed_rect(cfg)
+        if size + 24 > min(bed[2] - bed[0], bed[3] - bed[1]):
+            raise ValueError(f"an arm length of {size:g} mm does not fit the bed")
+        mesh, block = shrinkage_part(size, tall)
+        plan.update(arm_mm=size, tall_mm=tall)
+        objects = [("shrinkage_part", mesh)]
+        over = {**common, "brim_width": "10", "temperature": f"{temp:g}", "filament_shrinkage_compensation_xy": "0%",
+                "filament_shrinkage_compensation_z": "0%", "xy_size_compensation": "0"}
+    elif kind == "ironing":
         sp = [to_float(v, "speeds") for v in (speeds or (30, 60, 90))]
         fl = [to_float(v, "flows") for v in (flows or (10, 15, 20))]
         if not all(5 <= v <= 300 for v in sp) or not all(2 <= v <= 50 for v in fl) or not 2 <= len(sp) * len(fl) <= 9:
@@ -9351,6 +10127,11 @@ def calibration_build(kind, start=None, end=None, step=None, temperature=None, c
         objects = [(f"tile_{i}", ironing_tile(i)) for i in range(1, len(vals) + 1)]
         per_object = {i: {"ironing_speed": f"{s:g}", "ironing_flowrate": f"{f:g}%"} for i, (s, f) in enumerate(vals)}
         over = {**common, "ironing": "on", "ironing_type": "All top surfaces", "temperature": f"{temp:g}", "brim_width": "0"}
+    for k in ("filament_max_volumetric_speed", "extrusion_multiplier"):  # a test's own value wins (max_flow lifts the limit)
+        if k in found:
+            over = {k: found[k], **over}
+    if found.get("filament_retract_length") is not None and kind != "retraction":
+        over["filament_retract_length"] = f"{found['filament_retract_length']:g}"
     over = {k: v for k, v in over.items() if k in cfg}
     # 1. Project with the test bodies in the middle of the bed.
     import shutil
@@ -9368,11 +10149,12 @@ def calibration_build(kind, start=None, end=None, step=None, temperature=None, c
             x0, y0 = min(p[0] for t in ts for p in t), min(p[1] for t in ts for p in t)
             placed.append((nm, [tuple((p[0] - x0, p[1] - y0, p[2]) for p in t) for t in ts]))
         sizes = [(max(p[0] for t in ts for p in t), max(p[1] for t in ts for p in t)) for _, ts in placed]
-        if kind == "ironing":  # keep the reading order: rows = flow, columns = speed
-            bed, cols, pitch = bed_rect(full), len(sp), 32.0
+        if kind in ("ironing", "flow_tiles"):  # keep the reading order: rows = flow, columns = speed
+            bed, cols, pitch = bed_rect(full), len(sp) if kind == "ironing" else min(4, len(placed)), 32.0
+            rows = -(-len(placed) // cols)
             ox = (bed[0] + bed[2] - (cols * pitch - 6)) / 2
-            oy = (bed[1] + bed[3] - (len(fl) * pitch - 6)) / 2
-            pos = [(ox + (i % cols) * pitch, oy + (len(fl) - 1 - i // cols) * pitch) for i in range(len(placed))]
+            oy = (bed[1] + bed[3] - (rows * pitch - 6)) / 2
+            pos = [(ox + (i % cols) * pitch, oy + (rows - 1 - i // cols) * pitch) for i in range(len(placed))]
         else:
             pos = arrange_shelf(sizes, bed_rect(full))
         proj = tmp / "calib.3mf"
@@ -9392,6 +10174,8 @@ def calibration_build(kind, start=None, end=None, step=None, temperature=None, c
         CALIB_DIR.mkdir(exist_ok=True)
         dest = CALIB_DIR / f"{kind}_{_safe_name(plan['filament'])[:40]}_{time.strftime('%Y%m%d_%H%M%S')}.gcode"
         steps = []
+        if found.get("pressure_advance") is not None and kind != "pressure_advance":
+            set_pressure_advance(raw, found["pressure_advance"])
         if kind == "ironing":
             shutil.copyfile(raw, dest)
             seen = {}
@@ -9404,12 +10188,55 @@ def calibration_build(kind, start=None, end=None, step=None, temperature=None, c
             for i, (s, f) in enumerate(vals):
                 real = seen[i].most_common(1)[0][0] if i in seen else None
                 steps.append({"tile": i + 1, "ironing_speed": s, "ironing_flowrate": f, "measured_speed": real, "ok": real is not None and abs(real - s) <= 1})
+        elif kind == "flow_tiles":
+            boxes = [(x - 1, y - 1, x + w + 1, y + d + 1) for (x, y), (w, d) in zip(pos, sizes)]
+            scale_tiles(raw, dest, boxes, [1 + v / 100 for v in vals])
+            for i, (v, a, b) in enumerate(zip(vals, measure_tiles(raw, boxes), measure_tiles(dest, boxes))):
+                got = (b[1] / a[1] - 1) * 100 if a[1] else None
+                steps.append({"tile": i + 1, "value": v, "extrusion_multiplier": round(plan["extrusion_multiplier"] * (1 + v / 100), 4),
+                              "measured": None if got is None else round(got, 2), "ok": got is not None and abs(got - v) < 0.1 and abs(a[0] - b[0]) < 1e-6})
+        elif kind == "pressure_lines":
+            wall = [m for m in gcode_moves(raw.read_text(encoding="utf-8", errors="replace").split("\n")) if m.layer == 1 and _printing(m)
+                    and "erimeter" in m.feature and m.length > 20]
+            if not wall:
+                raise ValueError("the frame of the line test was not sliced as expected")
+            per_mm = sum(m.de for m in wall) / sum(m.length for m in wall)  # PrusaSlicer's own amount for this line
+            area = per_mm * fil_area
+            limit = first("filament_max_volumetric_speed", 0) or first("max_volumetric_speed", 0) or 15
+            fast = max(40, math.floor(min(CALIB_LINES["max_speed"], CALIB_LINES["flow_share"] * limit / area, first("external_perimeter_speed", 0) or 999)))
+            val = lambda k, d: next((x for x in (first("filament_" + k, 0), first(k, 0)) if x > 0), d)
+            bed = bed_rect(full)
+            block, rows = pressure_lines(vals, (bed[0] + bed[2]) / 2, (bed[1] + bed[3]) / 2, lh, area, per_mm, fast,
+                                         first("external_perimeter_acceleration", 0) or first("default_acceleration", 0) or 1500, val("retract_length", 0.7),
+                                         (min(200, first("travel_speed", 150) or 150), val("retract_speed", 35), val("deretract_speed", 25)))
+            insert_lines(raw, dest, block)
+            plan.update(slow_speed=CALIB_LINES["slow_speed"], fast_speed=fast)
+            want = [(CALIB_LINES["slow"], CALIB_LINES["slow_speed"]), (CALIB_LINES["fast"], fast), (CALIB_LINES["slow"], CALIB_LINES["slow_speed"])]
+            for v, (got, parts) in zip(vals, measure_lines(dest, rows, fil_area)):
+                ok = got is not None and abs(got - v) < 1e-6 and [p[:2] for p in parts] == want and all(abs(p[2] - area) < 0.02 * area for p in parts)
+                steps.append({"value": v, "tile": round(v * 1000), "measured": got, "ok": ok})
+        elif kind == "retraction":
+            bands = [(CALIB_BASE_H + k * h, CALIB_BASE_H + (k + 1) * h, v) for k, v in enumerate(vals)]
+            set_retractions(raw, dest, bands)
+            printed = [sum(m.de for m in gcode_moves(f.read_text(encoding="utf-8", errors="replace").split("\n")) if _printing(m)) for f in (raw, dest)]
+            same = abs(printed[0] - printed[1]) < 0.01
+            for i, ((a, b, v), (got, count)) in enumerate(zip(bands, measure_retractions(dest, bands)), 1):
+                steps.append({"tile": i, "value": v, "z_from": round(a, 2), "z_to": round(b, 2), "measured": got, "retractions": count,
+                              "ok": same and got is not None and abs(got - v) < 0.002 and count >= h / plan["layer_height_mm"] / 2})
+        elif kind == "shrinkage":
+            shutil.copyfile(raw, dest)
+            names = ("X long", "X short (block)", "Y long", "Y short (block)", "Z tall post", "Z post on the X arm", "Z post on the Y arm",
+                     "width of the X arm post", "width of the Y arm post")
+            want = (size, 20, size, 20, tall, 20, 20, 15, 15)
+            for i, (nm, t, got) in enumerate(zip(names, want, measure_outline(dest, *pos[0], size, block)), 1):
+                if tall or i not in (5, 6, 7):
+                    steps.append({"no": i, "what": nm, "target": t, "measured": got, "ok": abs(got - t) <= (0.75 * plan["layer_height_mm"] if i in (5, 6, 7) else 0.05)})
         else:
             bands = [(CALIB_BASE_H + k * h, CALIB_BASE_H + (k + 1) * h, v) for k, v in enumerate(vals)]
             rewrite_steps(raw, dest, bands, kind, fil_area)
             for (a, b, v), (got, speed) in zip(bands, measure_steps(dest, bands, kind, fil_area)):
-                st = {"value": v, "z_from": round(a, 2), "z_to": round(b, 2), "measured": None if got is None else round(got, 2),
-                      "ok": got is not None and abs(got - v) <= max(0.3, v * 0.03)}
+                st = {"value": v, "z_from": round(a, 2), "z_to": round(b, 2), "measured": None if got is None else round(got, 4 if kind == "pressure_advance" else 2),
+                      "ok": got is not None and abs(got - v) <= (1e-6 if kind == "pressure_advance" else max(0.3, v * 0.03))}
                 if speed:
                     st["speed_mm_s"] = round(speed)
                     acc = first("external_perimeter_acceleration", 0) or first("perimeter_acceleration", 0) or first("default_acceleration", 0)
@@ -9422,12 +10249,17 @@ def calibration_build(kind, start=None, end=None, step=None, temperature=None, c
         est, summ = _gcode_summary(dest)[2], {}
         for k in ("estimated printing time (normal mode)", "total filament used [g]"):
             summ[k] = est.get(k)
-        info = {**plan, "test_temperature": None if kind == "temperature" else temp, "steps": steps, "created": time.strftime("%Y-%m-%d %H:%M")}
+        info = {**plan, "printed_with": found, "test_temperature": None if kind == "temperature" else temp, "steps": steps, "created": time.strftime("%Y-%m-%d %H:%M")}
         Path(str(dest) + ".json").write_text(json.dumps(info, indent=1), encoding="utf-8")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     out = {"ok": True, "file": str(dest), **info, "estimates": summ, "read": CALIB_READ[kind],
            "note": "check it with gcode_layer_image, print it like any other G-code; then calibration_read"}
+    if kind == "pressure_lines":
+        out["note"] += ". One layer, takes a few minutes including heating"
+        out["estimates_note"] = "without the lines, they add about a minute"
+    if kind == "retraction":
+        out["note"] += ". Print this file as it is: slicing the model again would remove the different lengths"
     if kind == "max_flow":
         out["note"] += ". The risk report / preflight will flag the flow: that is the purpose of this test"
         out["estimates_note"] = "time from before the speed steps: the real print is faster"
@@ -9438,9 +10270,10 @@ def calibration_build(kind, start=None, end=None, step=None, temperature=None, c
     return out
 
 
-def calibration_read(file=None, z=None, tile=None):
+def calibration_read(file=None, z=None, tile=None, values=None):
     """Turn the look of a printed test into a setting: max_flow: z = height (mm) where the wall starts to
-    look bad (None = all good); temperature: z = height of the best step; ironing: tile = best tile."""
+    look bad (None = all good); temperature, pressure_advance: z = height of the best step; pressure_lines: tile = number of the best
+    line; ironing: tile = best tile; retraction: tile = lowest section without hairs, 0 = all alike; shrinkage: values = caliper readings."""
     if file:
         p = Path(file)
         p = p if p.suffix == ".json" else Path(str(p) + ".json")
@@ -9459,13 +10292,64 @@ def calibration_read(file=None, z=None, tile=None):
         if s is None:
             raise ValueError(f"tile must be 1-{len(steps)} (number of notches in the front edge)")
         return {**res, "settings": {"ironing": "on", "ironing_speed": f"{s['ironing_speed']:g}", "ironing_flowrate": f"{s['ironing_flowrate']:g}"}}
+    if kind == "flow_tiles":
+        s = next((s for s in steps if tile is not None and s["tile"] == int(tile)), None)
+        if s is None:
+            raise ValueError(f"tile must be 1-{len(steps)} (number of notches in the front edge)")
+        res.update(best=s, settings={"extrusion_multiplier": f"{s['extrusion_multiplier']:g}"}, test_temperature=t.get("test_temperature"),
+                   note="valid for this filament and nozzle")
+        gap = steps[1]["value"] - steps[0]["value"]
+        if s in (steps[0], steps[-1]):
+            up = s is steps[-1]
+            res.update(repeat=True, next_test={"start": s["value"] if up else s["value"] - 6 * gap, "end": s["value"] + 6 * gap if up else s["value"], "step": gap})
+            res["note"] = "best at the end of the range, the real value may be beyond it: run next_test"
+        elif abs(s["value"]) >= 3:
+            res["note"] += "; the flow changes by 3 % or more: check pressure advance once more afterwards"
+        return res
+    if kind == "shrinkage":
+        if not values:
+            raise ValueError("give values = the caliper readings in the order of the instructions")
+        rows, settings, notes = shrinkage_from(values, t["arm_mm"], t["tall_mm"])
+        return {**res, "shrinkage": rows, "settings": settings, "notes": notes,
+                "note": f"estimate from one part, +-{CALIB_READING:g} mm per reading. PrusaSlicer prints whole layers: Z changes a part only from about "
+                        "half a layer of correction on"}
     zz = None if z is None else to_float(z, "z")
-    if zz is not None and not 0 <= zz <= steps[-1]["z_to"] + 0.5:
+    if zz is not None and "z_to" in steps[-1] and not 0 <= zz <= steps[-1]["z_to"] + 0.5:
         raise ValueError(f"z must be 0-{steps[-1]['z_to']:g} mm")
-    if kind == "temperature":
-        if zz is None:
+    if kind == "retraction":
+        if tile is not None and int(tile) == 0:
+            return {**res, "best": None, "settings": {}, "note": "all sections alike: retraction is not the reason, it stays as it is. Dry the filament first, "
+                                                                "then try a temperature tower"}
+        s = next((s for s in steps if (s["tile"] == int(tile) if tile is not None else zz is not None and zz <= s["z_to"])), None)
+        if s is None:
+            raise ValueError(f"tile must be 1-{len(steps)} (section from the bottom), or 0 if all sections look alike")
+        res.update(best=s, settings={"filament_retract_length": f"{s['value']:g}"}, test_temperature=t.get("test_temperature"), before=t.get("current_retraction"),
+                   note="Filaments > Filament Overrides: the box in front of Retraction length must be ticked. Valid for this filament and temperature")
+        if s is steps[0]:
+            res["note"] += "; already the shortest one is clean, an even shorter one may do"
+        return res
+    if kind in ("temperature", "pressure_advance", "pressure_lines"):
+        if kind == "pressure_lines":
+            s = next((s for s in steps if tile is not None and s["tile"] == int(tile)), None)
+            if s is None:
+                raise ValueError("tile must be the number printed next to the best line: " + ", ".join(str(x["tile"]) for x in steps))
+        elif zz is None:
             raise ValueError("give z = the height (mm from the bed) of the best looking step")
-        s = next((s for s in steps if zz <= s["z_to"]), steps[-1])
+        else:
+            s = next((s for s in steps if zz <= s["z_to"]), steps[-1])
+        if kind != "temperature":
+            # No PrusaSlicer setting: the value belongs into the filament's start G-code.
+            v, gap = s["value"], round(steps[1]["value"] - steps[0]["value"], 4)
+            res.update(best=s, settings={}, pressure_advance=v, start_filament_gcode=f"M572 S{v:g}", test_temperature=t.get("test_temperature"),
+                       note="valid for this filament, nozzle and temperature; not a normal setting: it belongs into the start G-code of the filament preset")
+            if v == steps[-1]["value"]:
+                res["repeat"] = True
+                res["next_test"] = {"start": v, "end": round(v + 8 * gap, 4), "step": gap}
+                res["note"] = "best at the end of the range, the real value may be higher: run next_test. " + res["note"]
+            elif gap > 0.003:
+                res["next_test"] = {"start": round(max(0, v - gap), 4), "end": round(v + gap, 4), "step": round(max(0.001, gap / 5), 4)}
+                res["note"] = "optional: next_test is a finer test around this value. " + res["note"]
+            return res
         return {**res, "best": s, "settings": {"temperature": f"{s['value']:g}"}}
     good = [s for s in steps if zz is None or s["z_to"] <= zz + 0.3]
     if not good:
@@ -9479,6 +10363,403 @@ def calibration_read(file=None, z=None, tile=None):
     if zz is None:
         res["note"] = "no limit found: the real one is higher (build a test with a higher end). " + res["note"]
     return res
+
+
+# =============================================================================================
+# Calibration session (v2.5.0): the tests in the right order, for one filament and nozzle
+# =============================================================================================
+# One JSON file per filament and nozzle in calibration/sessions/, next to a copy of the settings the
+# session started with (so later exports cannot change the basis of a running calibration). A step is
+# built, then read; its result goes into every later test (calib_found). A new result of an early step
+# makes the later ones outdated, because they were printed with the old value. Nothing is printed and no
+# PrusaSlicer setting is changed here.
+
+
+def calib_session_file(filament, nozzle_mm, high_flow=False):
+    """Path of the session file for this filament and nozzle."""
+    return CALIB_DIR / "sessions" / f"{_safe_name(filament)[:80]}_{nozzle_mm:g}mm{'_HF' if high_flow else ''}.json"
+
+
+def calib_session_store(s):
+    """Write the session (previous version kept as .bak, .tmp + rename)."""
+    p = calib_session_file(s["filament"], s["nozzle_mm"], s["high_flow"])
+    s["updated"] = time.strftime("%Y-%m-%d %H:%M")
+    tmp = Path(str(p) + ".tmp")
+    tmp.write_text(json.dumps(s, indent=1, ensure_ascii=False), encoding="utf-8")
+    if p.exists():
+        os.replace(p, str(p) + ".bak")
+    os.replace(tmp, p)
+
+
+def calib_sessions():
+    """All sessions, the last used one first."""
+    out = []
+    for f in sorted((CALIB_DIR / "sessions").glob("*.json"), key=lambda f: f.stat().st_mtime, reverse=True):
+        try:
+            s = json.loads(f.read_text(encoding="utf-8"))
+            s["results"], s["filament"], s["nozzle_mm"], s["high_flow"], s["level"]
+        except (ValueError, KeyError, TypeError):
+            raise ValueError(f"{f.name} is damaged: not changed; restore {f.name}.bak or delete it")
+        out.append(s)
+    return out
+
+
+def pressure_range(nozzle_mm, now=None):
+    """(start, end, step) of the pressure advance test for this nozzle; wider when the current value would
+    be in the upper part of it (flexible filaments)."""
+    end, step = next((e, st) for n, e, st in CALIB_PA_RANGE if nozzle_mm <= n + 1e-6)
+    if now and now > 0.75 * end:
+        step = math.ceil(now * 2 / 13 * 1000 - 1e-6) / 1000
+        end = round(min(CALIB_MAX_PA, step * 13), 4)
+    return 0, end, step
+
+
+def active_pressure_advance(path, cfg):
+    """Pressure advance (M572 S) a file prints with: from the start of a G-code, else from the filament's
+    start G-code for the config's nozzle: a plain number, Prusa's list per nozzle or the line of a
+    calibration, the last one wins. None = unknown."""
+    if Path(path).suffix.lower() == ".gcode":
+        val = None
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for ln in fh:
+                if ln.startswith(";LAYER_CHANGE"):
+                    return val
+                m = re.match(r"M572 [^;]*S([\d.]+)", ln)
+                val = float(m.group(1)) if m else val
+    noz = str(cfg.get("nozzle_diameter", "")).split(",")[0]
+    hf = {"1": True, "0": False}.get(str(cfg.get("nozzle_high_flow", "")).split(",")[0])
+    if not re.fullmatch(r"[\d.]+", noz):
+        return None
+    same, val = lambda x: abs(float(x) - float(noz)) < 1e-6, None
+    d = r"\{(?:els)?if nozzle_diameter\[\w+\]==([\d.]+)"
+    for m in re.finditer(d + r"(?: and (!?)nozzle_high_flow\[\w+\])?\}M572 S([\d.]+)\{endif\}|M572 S(\{if .*?\{endif\})|M572 S(\d*\.?\d+)",
+                         str(cfg.get("start_filament_gcode", ""))):
+        if m.group(1):
+            if same(m.group(1)) and (m.group(2) is None or hf is (m.group(2) == "")):
+                val = float(m.group(3))
+        elif m.group(4):
+            hit = next((v for n, v in re.findall(d + r"\}([\d.]+)", m.group(4)) if same(n)), None)
+            other = re.search(r"\{else\}([\d.]+)", m.group(4))
+            val = float(hit) if hit else float(other.group(1)) if other else None
+        else:
+            val = float(m.group(5))
+    return val
+
+
+def calib_session_start(level="standard", config=None, filament=None, restart=False):
+    """Session for the filament and nozzle of config (default: newest export): the existing one is
+    continued (level None = as it was), else a new one. restart=True starts again, the old file is kept."""
+    if level is not None and level not in CALIB_LEVELS:
+        raise ValueError(f"level must be {', '.join(CALIB_LEVELS)}")
+    base = Path(config) if config else latest_gcode()
+    cfg, _ = read_config_file(base)
+    one = lambda key: str(cfg.get(key, "")).split(",")[0].strip().strip('"')
+    name = str(filament or str(cfg.get("filament_settings_id", "")).split(";")[0].strip().strip('"')).strip()
+    if not name:
+        raise ValueError(f"{base.name} does not name a filament preset: give filament = its name")
+    nozzle, hf = to_float(one("nozzle_diameter") or 0.4, "nozzle_diameter"), {"1": True, "0": False}.get(one("nozzle_high_flow"))
+    p = calib_session_file(name, nozzle, hf)
+    old = next((s for s in calib_sessions() if calib_session_file(s["filament"], s["nozzle_mm"], s["high_flow"]) == p), None)
+    if old and not restart:
+        if level and old["level"] != level:
+            old["level"] = level
+            calib_session_store(old)
+        return old
+    p.parent.mkdir(parents=True, exist_ok=True)
+    if old:
+        # Not *.json any more: kept for reference, never continued by accident.
+        os.replace(p, p.with_name(f"{p.stem}_{time.strftime('%Y%m%d_%H%M%S')}.old"))
+    ini = ini_profile(p.stem, str(base), validate=False, out_dir=p.parent)["file"]
+    s = {"version": 1, "filament": name, "nozzle_mm": nozzle, "high_flow": hf, "level": level or "standard", "config": ini, "config_from": str(base),
+         "created": time.strftime("%Y-%m-%d %H:%M"), "before": {"temperature": one("temperature"),
+         "filament_max_volumetric_speed": one("filament_max_volumetric_speed"), "extrusion_multiplier": one("extrusion_multiplier"), "pressure_advance": active_pressure_advance(base, cfg)},
+         "tests": {}, "results": {}, "history": []}
+    calib_session_store(s)
+    return s
+
+
+def calib_steps(s):
+    """[(step, status)]: done, skipped, outdated (an earlier result changed), printing (test built) or open."""
+    out = []
+    for st in CALIB_LEVELS[s["level"]]:
+        r_ = s["results"].get(st)
+        out.append((st, r_["status"] if r_ else "printing" if st in s["tests"] else "open"))
+    return out
+
+
+def calib_next(s):
+    """The next step that needs something, None = all done."""
+    return next((st for st, state in calib_steps(s) if state not in ("done", "skipped")), None)
+
+
+def calib_found(s, before=None):
+    """Results that a test is printed with: all valid ones, or only those of the steps before one."""
+    out = {}
+    for st in CALIB_ORDER:
+        if st == before:
+            break
+        r_ = s["results"].get(st)
+        if r_ and r_["status"] == "done":
+            out.update(r_["values"])
+    return out
+
+
+def calib_outdate(s, step):
+    """Results and unread tests of the steps after this one no longer fit; returns the outdated steps."""
+    out = []
+    for st in CALIB_ORDER[CALIB_ORDER.index(step) + 1:]:
+        if s["results"].get(st, {}).get("status") == "done":
+            s["results"][st]["status"] = "outdated"
+            out.append(st)
+        s["tests"].pop(st, None)
+    return out
+
+
+def calib_session_build(s, test=None, **options):
+    """Build a test of the cycle (default: the next one) with the results so far; options as in
+    calibration_build. A repeated or finer pressure advance test uses the range the last reading asked for."""
+    test = test or calib_next(s)
+    if test is None:
+        return {"ok": False, "error": "all steps of this level are done: name a test to repeat it, or choose a higher level"}
+    if test not in CALIB_ORDER:
+        raise ValueError(f"test must be {', '.join(CALIB_ORDER)}")
+    if test == "pressure_advance_fine" and s["results"].get("pressure_advance", {}).get("status") != "done":
+        return {"ok": False, "error": "the finer pressure advance test needs a valid result of the first one"}
+    if test == "flow_fine" and s["results"].get("flow", {}).get("status") != "done":
+        return {"ok": False, "error": "the finer flow test needs a valid result of the first one"}
+    if test in ("flow", "flow_fine") and not {"start", "end", "step"} & set(options):
+        options.update((s["tests"].get(test) or {}).get("next_test") or (CALIB_FLOW_FINE if test == "flow_fine" else {}))
+    if test.startswith("pressure_advance") and not {"start", "end", "step"} & set(options):
+        options.update((s["tests"].get(test) or {}).get("next_test") or {})
+        if test == "pressure_advance_fine" and "start" not in options:
+            options.update(s["results"]["pressure_advance"].get("next_test") or {})
+    out = calibration_build(CALIB_KIND.get(test, test), config=s["config"], found=calib_found(s, test), **options)
+    if out.get("ok"):
+        s["tests"][test] = {"file": out["file"], "built": time.strftime("%Y-%m-%d %H:%M")}
+        calib_session_store(s)
+    return {**out, "step": test}
+
+
+def calib_session_read(s, z=None, tile=None, test=None, values=None):
+    """Take over the reading of a printed test (default: the next step's). Later results become outdated
+    when the value has changed."""
+    test = test or calib_next(s)
+    built = s["tests"].get(test)
+    if not built:
+        return {"ok": False, "error": f"no test built for {test}" if test else "no test is waiting for a reading"}
+    readings = values
+    r_ = calibration_read(built["file"], z, tile, values)
+    if not r_.get("ok"):
+        return {**r_, "step": test}
+    if r_.get("repeat"):  # best value at the end of the range: the test stays open
+        built["next_test"] = r_["next_test"]
+        calib_session_store(s)
+        return {**r_, "step": test, "stored": False}
+    values = {k: to_float(v, k) if k in CALIB_VALUES else v for k, v in r_["settings"].items()}
+    if "pressure_advance" in r_:
+        values["pressure_advance"] = r_["pressure_advance"]
+    old = s["results"].get(test)
+    rec = {"status": "done", "values": values, "test": built["file"], "date": time.strftime("%Y-%m-%d %H:%M")}
+    if test == "pressure_advance" and r_.get("next_test"):
+        rec["next_test"] = r_["next_test"]
+    changed = calib_outdate(s, test) if not old or old.get("values") != values else []
+    s["results"][test] = rec
+    if test == "pressure_advance":
+        if not r_.get("next_test"):
+            s["results"]["pressure_advance_fine"] = {"status": "skipped", "values": {}, "reason": "the first test was already fine enough"}
+        elif s["results"].get("pressure_advance_fine", {}).get("status") == "skipped":
+            del s["results"]["pressure_advance_fine"]
+    s["history"].append({"step": test, "z": z, "tile": tile, **({"readings": list(readings)} if readings else {}), "values": values, "test": Path(built["file"]).name, "date": rec["date"]})
+    calib_session_store(s)
+    return {**r_, "step": test, "stored": True, "outdated": changed, "next": calib_next(s)}
+
+
+def calib_session_skip(s, test=None):
+    """Leave a test out: the setting stays as it is in the preset."""
+    test = test or calib_next(s)
+    if test not in CALIB_LEVELS[s["level"]]:
+        raise ValueError(f"test must be {', '.join(CALIB_LEVELS[s['level']])}")
+    had = s["results"].get(test, {}).get("status") == "done"
+    changed = calib_outdate(s, test) if had else []
+    for st in (test, test + "_fine") if test in ("pressure_advance", "flow") else (test,):
+        s["results"][st] = {"status": "skipped", "values": {}, "reason": "user"}
+        s["tests"].pop(st, None)
+    calib_session_store(s)
+    return {"ok": True, "step": test, "outdated": [st for st in changed if s["results"][st]["status"] == "outdated"], "next": calib_next(s)}
+
+
+def calib_pick(filament=None):
+    """The session to work with: the last used one, or the one whose name contains filament."""
+    ss = calib_sessions()
+    if filament:
+        key = lambda s: calib_session_file(s["filament"], s["nozzle_mm"], s["high_flow"]).stem.lower()
+        hits = [s for s in ss if str(filament).lower() in (key(s), s["filament"].lower())] or [s for s in ss if str(filament).lower() in key(s)]
+        if len(hits) > 1:
+            raise ValueError("several calibrations fit, name one: " + ", ".join(key(s) for s in hits))
+        ss = hits
+    if not ss:
+        raise ValueError("no calibration session" + (f" for '{filament}'" if filament else "") + ": start one with calibration_cycle(action='start')")
+    return ss[0]
+
+
+def calib_preset_diff(s, preset):
+    """{key: (value the tests are printed with, value of the saved preset)} where the two differ."""
+    real, _ = read_config_file(s["config"])
+    out = {}
+    for k in ("temperature", "first_layer_temperature", "filament_max_volumetric_speed", "extrusion_multiplier"):
+        a, b = (str(c.get(k, "")).split(",")[0] for c in (real, preset))
+        if a and b and not _same_value(a, b):
+            out[k] = (a, b)
+    return out
+
+
+def calib_view(s):
+    """State of a session in plain terms: what is done, what comes next and what to do for it."""
+    steps = [{"test": st, "status": state, **({"result": s["results"][st]["values"]} if s["results"].get(st, {}).get("values") else {})}
+             for st, state in calib_steps(s)]
+    out = {"ok": True, "filament": s["filament"], "nozzle": f"{s['nozzle_mm']:g} mm" + (" high flow" if s["high_flow"] else ""), "level": s["level"],
+           "steps": steps, "progress": f"{sum(x['status'] in ('done', 'skipped') for x in steps)} of {len(steps)}", "updated": s["updated"]}
+    nxt = calib_next(s)
+    if nxt is None:
+        out["next"] = "all tests done: calibration_finish shows before / after and creates the preset"
+    elif nxt in s["tests"]:
+        out["next"] = f"print {nxt} (only after the user's OK) and look at it, then calibration_result"
+        out["file"], out["read"] = s["tests"][nxt]["file"], CALIB_READ[json.loads(Path(s["tests"][nxt]["file"] + ".json").read_text(encoding="utf-8"))["kind"]
+                                                                     if Path(s["tests"][nxt]["file"] + ".json").exists() else CALIB_KIND.get(nxt, nxt)]
+    else:
+        out["next"], out["why"] = f"calibration_cycle(action='build') makes the {nxt} test", CALIB_WHY[nxt]
+    if s.get("preset"):
+        out["preset"] = s["preset"]
+    return out
+
+
+def calibration_cycle(action="status", level=None, config=None, filament=None, test=None, start=None, end=None, step=None, base_dir=None):
+    """Guided calibration: status | start (or continue) | restart | build | skip."""
+    if action == "status" and not calib_sessions():
+        return {"ok": True, "sessions": [], "next": "calibration_cycle(action='start')", "levels": CALIB_LEVELS}
+    if action in ("start", "restart"):
+        # Without a level a running session keeps its own.
+        s = calib_session_start(level or "standard", config, filament, action == "restart") if level or action == "restart" else \
+            calib_session_start(None, config, filament)
+        out = calib_view(s)
+        try:
+            diff = calib_preset_diff(s, full_filament(s["filament"], Path(base_dir) if base_dir else Path(os.environ.get("APPDATA", "")) / "PrusaSlicer")[0])
+        except (OSError, ValueError):
+            diff = {}  # preset renamed, or only in the project: calibration_finish asks for a base
+        if diff:
+            out["preset_differs"] = {k: {"tests": a, "saved_preset": b} for k, (a, b) in diff.items()}
+            out["preset_note"] = "the project was not printed with the saved preset: tell the user before printing. The tests and the new preset use the values of 'tests'"
+        return out
+    if action not in ("status", "build", "skip"):
+        raise ValueError("action must be status, start, restart, build or skip")
+    s = calib_pick(filament)
+    if action == "build":
+        out = calib_session_build(s, test, **{k: v for k, v in (("start", start), ("end", end), ("step", step)) if v is not None})
+        return {**out, "session": calib_view(s)} if out.get("ok") else out
+    if action == "skip":
+        out = calib_session_skip(s, test)
+        return {**calib_view(s), "skipped": out["step"], "outdated": out["outdated"]}
+    out = calib_view(s)
+    others = [f"{x['filament']}, {x['nozzle_mm']:g} mm" for x in calib_sessions() if x["created"] != s["created"] or x["filament"] != s["filament"]
+              or x["nozzle_mm"] != s["nozzle_mm"]]
+    return {**out, **({"other_sessions": others} if others else {})}
+
+
+def calibration_result(z=None, tile=None, test=None, filament=None, values=None):
+    """Take over what the user saw on the printed test of the running session."""
+    s = calib_pick(filament)
+    out = calib_session_read(s, z, tile, test, values)
+    out.pop("settings", None)
+    return {**out, "session": calib_view(s)} if out.get("ok") else out
+
+
+def calib_control(s, preset, values):
+    """Slice a 40 x 40 x 10 mm control block with the new preset's values and look into the file: does it
+    really print with the results? The G-code stays in calibration/ as a last test print."""
+    import shutil
+    import tempfile
+    tmp = Path(tempfile.mkdtemp(prefix="mcp_calib_"))
+    try:
+        cfg, _ = read_config_file(s["config"])
+        cfg.update({k: v for k, v in preset.items() if k in cfg and k not in ("inherits", "filament_settings_id") and not k.startswith("compatible_")})
+        bed = bed_rect(cfg)
+        proj = tmp / "control.3mf"
+        write_plate_3mf(proj, [("control", box_tris(0, 0, 0, 40, 40, 10))], [(0, (bed[0] + bed[2]) / 2 - 20, (bed[1] + bed[3]) / 2 - 20)], cfg)
+        CALIB_DIR.mkdir(exist_ok=True)
+        dest = CALIB_DIR / f"control_{_safe_name(s['filament'])[:40]}_{time.strftime('%Y%m%d_%H%M%S')}.gcode"
+        r_ = slice_file(proj, None, None, wait_s=110, dont_arrange=True, out=str(dest))
+        if not r_.get("ok") or r_.get("state") != "done":
+            return {"ok": False, "error": "slicing the control print failed: " + str(r_.get("error") or r_.get("note") or r_.get("verified"))}
+        real, _ = read_config_file(dest)
+        got = {k: active_pressure_advance(dest, {}) if k == "pressure_advance" else to_float(str(real.get(k, "")).split(",")[0] or -1, k) for k in values}
+        if any(got[k] is None or abs(got[k] - v) > 1e-6 for k, v in values.items()):
+            os.remove(dest)  # our own file, just written
+            return {"ok": False, "error": f"the control print does not contain the results (expected {values}, found {got})"}
+        return {"ok": True, "control_print": str(dest), "control_values": got}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def calibration_finish(name=None, base=None, confirm=False, filament=None, spool=None, base_dir=None):
+    """Before / after of the session and, with confirm, the new filament preset (default: a copy of the
+    filament's own preset), checked with a sliced control print. spool = tracked spool that gets it."""
+    s = calib_pick(filament)
+    found = calib_found(s)
+    keys = (*CALIB_VALUES[:3], "pressure_advance", *(k for k in CALIB_VALUES[3:] if k in found))
+    values = {k: found[k] for k in keys if k in found}
+    missing = [st for st, state in calib_steps(s) if state not in ("done", "skipped")]
+    if not values:
+        return {"ok": False, "error": "no result yet: nothing to save", "missing": missing}
+    num = lambda v: None if v in (None, "") else float(v)
+    if s["before"].get("pressure_advance") is None:  # sessions of v2.5.0 did not read it from the preset text
+        s["before"]["pressure_advance"] = active_pressure_advance(s["config"], read_config_file(s["config"])[0])
+    if "extrusion_multiplier" not in s["before"]:  # sessions before v2.6.0
+        s["before"]["extrusion_multiplier"] = str(read_config_file(s["config"])[0].get("extrusion_multiplier", "")).split(",")[0]
+    for k in keys[4:]:  # retraction and shrinkage: 'nil' = the filament does not override the printer
+        v = str(read_config_file(s["config"])[0].get(k, "")).split(",")[0].strip().rstrip("%")
+        s["before"].setdefault(k, v if re.fullmatch(r"-?[\d.]+", v) else "")
+    table = [{"setting": k, "before": num(s["before"].get(k)), "after": values.get(k, "unchanged")} for k in keys]
+    out = {"filament": s["filament"], "nozzle": calib_view(s)["nozzle"], "results": table}
+    if missing:
+        out["warning"] = "not finished or outdated, not included: " + ", ".join(missing)
+    if "ironing" in found:
+        out["print_settings"] = {k: found[k] for k in ("ironing", "ironing_speed", "ironing_flowrate")}
+        out["print_settings_note"] = "ironing belongs to the print settings: apply with set_settings if wanted"
+    if spool is not None:
+        find_spool(load_spools(), spool)  # a wrong name must not be found out after the preset is written
+    base = base or s["filament"]
+    cfg = full_filament(base, Path(base_dir) if base_dir else Path(os.environ.get("APPDATA", "")) / "PrusaSlicer")[0]
+    # The tests were printed with the session's settings. A project may have changed the saved preset (found
+    # 2026-12-24: project 225 deg C, preset 215), so what was not measured comes from the session, not the preset.
+    diff = calib_preset_diff(s, cfg)
+    own = {k: to_float(a, k) for k, (a, b) in diff.items()}
+    if "temperature" in values:
+        # The first layer keeps its distance to the other layers.
+        real, _ = read_config_file(s["config"])
+        t0, t1 = (to_float(str(real.get(k, "")).split(",")[0] or values["temperature"], k) for k in ("temperature", "first_layer_temperature"))
+        own["first_layer_temperature"] = min(CALIB_MAX_TEMP, values["temperature"] + t1 - t0)
+    want = {**own, **values}
+    changes = {k: f"{v:g}" + ("%" if "shrinkage" in k else "") for k, v in want.items() if k != "pressure_advance"}
+    taken = {k: {"preset": b, "calibrated_with": a} for k, (a, b) in diff.items()
+             if k not in values and not (k == "first_layer_temperature" and "temperature" in values)}
+    if taken:
+        out["taken_from_project"] = taken
+        out["taken_note"] = "the tests were printed with these values, the saved preset has others: the new preset gets the ones of the tests"
+    hf = " HF" if s["high_flow"] else ""
+    name = name or f"{base.split('@')[0].strip()} calibrated {s['nozzle_mm']:g}{hf}"
+    told = ", ".join(f"{k.replace('_', ' ')} {v:g}{'%' if 'shrinkage' in k else ''}" for k, v in values.items())
+    old_notes = str(cfg.get("filament_notes", "")).strip()
+    old_notes = (old_notes[1:-1] if old_notes[:1] == '"' else old_notes).replace("\\n", "\n").replace('\\"', '"').replace("\\\\", "\\")
+    notes = (old_notes + "\n" if old_notes else "") + f"SliceMate calibration {time.strftime('%Y-%m-%d')}, {s['nozzle_mm']:g} mm{hf} nozzle: {told}"
+    pa = (values["pressure_advance"], s["nozzle_mm"], s["high_flow"]) if "pressure_advance" in values else None
+    p = filament_preset_create(name, base, changes, notes, confirm, base_dir, pa, lambda new: calib_control(s, new, want))
+    out = {**p, **out}
+    if p.get("ok") and confirm:
+        s["preset"] = name
+        calib_session_store(s)
+        if spool is not None:
+            out["spool"] = spool_save(spool=spool, profile=name)["spool"]
+    return out
 
 
 # =============================================================================================
@@ -9992,6 +11273,17 @@ def build_server():
 
     @mcp.tool()
     @graceful
+    def show_setting(key: str, tab: str | None = None, seconds: int = 5, switch_mode: bool = False) -> dict:
+        """Learning mode: SHOW the user where a setting is. Use it for "where do I find ...?", "show me ...",
+        "I can't find ...". Opens the tab and page in PrusaSlicer, scrolls to the setting and draws a red
+        frame around it (label, field, unit) that blinks for 5 seconds (seconds = 3-60); returns path, value and description. Changes NOTHING:
+        explain the setting in simple words and let the user change it (set_setting only if they ask).
+        Unknown key: use search_settings first. A setting hidden by the Beginner / Normal mode is only
+        reported; switch_mode=true (after the user's OK) switches the mode and leaves it switched."""
+        return Slicer().show(key, tab, seconds, switch_mode)
+
+    @mcp.tool()
+    @graceful
     def explain_setting(key: str, include_current: bool = False) -> dict:
         """Reference for one setting (PrusaSlicer 2.9.8): label, description, unit, range, allowed values,
         built-in default, tab/page, enabled_when + controlled_by + affects (dependencies), warning dialogs,
@@ -10410,9 +11702,11 @@ def build_server():
     def diagnose_print_tool(defect: str | None = None, read_live: bool = True) -> dict:
         """Diagnose a print defect (stringing, warping, poor_adhesion, under_extrusion, over_extrusion,
         elephant_foot, sagging_bridges, curling_overhangs, zits_blobs, top_surface_gaps, ringing,
-        weak_layers, layer_shift; free text and aliases work): likely causes in order, the settings
+        weak_layers, layer_shift, bulging_corners, wrong_dimensions; free text and aliases work). Use it whenever the
+        user has a problem with a print ("I have hairs", "it does not fit"). Likely causes in order, the settings
         involved with page, current value and a proposed value, manual checks, and a proposed_batch
-        for set_settings. Read only: nothing is changed; apply only after the user's OK.
+        for set_settings; tests = calibration prints that find the right value (offer the first one before
+        guessing). Read only: nothing is changed; apply only after the user's OK.
         defect=None uses the issues of the newest print_feedback entry. read_live=False skips
         reading the open project. Never starts PrusaSlicer."""
         return diagnose_print(defect, read_live)
@@ -10622,7 +11916,13 @@ def build_server():
         """Ready-to-print calibration G-code for the user's filament and nozzle (settings from the newest
         export, or config). kind = max_flow (tower, flow rises per step; default 15-35 mm3/s in 2.5 steps;
         temperature = nozzle temperature for the test), temperature (tower with bridge, overhang and gap;
-        default +15 to -20 deg C around the preset in 5s) or ironing (tiles, speeds x flows in %, max. 9).
+        default +15 to -20 deg C around the preset in 5s), pressure_lines (numbered lines on the bed, slow - fast -
+        slow, one M572 value each, default range by nozzle: 0-0.06 for 0.4 mm, 0-0.039 for 0.6 mm; the recommended pressure
+        advance test), pressure_advance (the same values as a tower with sharp corners), flow_tiles (numbered solid tiles
+        with -6 to +6 % filament, for the extrusion multiplier; no scale needed), retraction (two posts with a gap, 7 sections, retraction
+        rises in 0.2 mm steps from just below the current value; against hairs), shrinkage (L-shaped part to measure with a caliper in X, Y, Z;
+        end = arm length, default 140 mm for a 150 mm caliper; start = tall post, default 120 mm = about 2 h, 0 = X and Y only, about 45 min)
+        or ironing (tiles, speeds x flows in %, max. 9).
         Refused when the config's nozzle differs from the printer's. The steps are measured in the finished
         file. Nothing is printed or sent. Tell the user which config / filament it is based on. Tell the user how to read
         the print ('read'), then use calibration_read."""
@@ -10630,12 +11930,57 @@ def build_server():
 
     @mcp.tool(name="calibration_read")
     @graceful
-    def calibration_read_tool(file: str | None = None, z: float | None = None, tile: int | None = None) -> dict:
+    def calibration_read_tool(file: str | None = None, z: float | None = None, tile: int | None = None,
+                              values: list[float] | None = None) -> dict:
         """Turn a printed calibration test (default: the newest) into settings. max_flow: z = height in mm
         where the wall starts to look bad (omit if all is good) -> recommended limit with safety margin.
-        temperature: z = height of the best step. ironing: tile = best tile (number of notches). Use only
+        temperature: z = height of the best step. pressure_lines: tile = number printed next to the most even line; pressure_advance: z = height with the
+        sharpest corners; flow_tiles: tile = best tile -> extrusion multiplier. Pressure advance gives an M572 value (belongs into the filament's start G-code) and a finer next_test. ironing: tile = best tile (number of notches).
+        retraction: tile = LOWEST section without hairs, counted from the bottom, 0 = all sections alike. shrinkage: values = the caliper
+        readings in mm in the order of 'read' (6 or 9; without the tall post 4 or 6) -> shrinkage with range and what to enter. Use only
         what the user saw. Apply with set_settings or keep it with filament_preset_create (after OK)."""
-        return calibration_read(file, z, tile)
+        return calibration_read(file, z, tile, values)
+
+    @mcp.tool(name="calibration_cycle")
+    @graceful
+    def calibration_cycle_tool(action: str = "status", level: str | None = None, config: str | None = None, filament: str | None = None,
+                               test: str | None = None, start: float | None = None, end: float | None = None,
+                               step: float | None = None) -> dict:
+        """Guided filament calibration, test after test, each one printed with the results so far; one session per
+        filament and nozzle, can be continued days later. action: status (where are we, what is next), start (new
+        or continue; settings from the newest export or config; level = quick: temperature + pressure advance,
+        standard: + max flow + flow, thorough: + finer pressure advance and flow + ironing, complete: + retraction and shrinkage; or one
+        single test by its name: temperature, max_flow, pressure_advance, flow, ironing, retraction, shrinkage), build (next test, or test = its name
+        to repeat one; start / end / step change its range), skip (leave a test out), restart (from the beginning,
+        only when the user wants it). Before start ask which level (not if the user named one test), and tell the user which filament and nozzle it
+        is based on; preset_differs = say so before printing. Building prints nothing. Printing is separate: print_preflight and printer_upload, each print
+        only after the user's OK. Then explain in simple words how to read the print ('read')."""
+        return calibration_cycle(action, level, config, filament, test, start, end, step)
+
+    @mcp.tool(name="calibration_result")
+    @graceful
+    def calibration_result_tool(z: float | None = None, tile: int | None = None, test: str | None = None,
+                                filament: str | None = None, values: list[float] | None = None) -> dict:
+        """Enter what the user saw on the printed test of the calibration session (default: the test that is
+        waiting). temperature: z = height in mm of the best step. pressure_advance: tile = number printed next to the
+        most even line (z = height only for a tower). max_flow: z = height where the
+        wall starts to look bad (omit only if the user says all is good). flow, ironing: tile = best tile (notches).
+        retraction: tile = lowest section without hairs (0 = all alike). shrinkage: values = caliper readings in the order of 'read'. Only the
+        user's own observation, never a guess. stored=false: the best value was at the end of the range, build the
+        test again. outdated = results that no longer fit and need a new test. session.next = what comes next."""
+        return calibration_result(z, tile, test, filament, values)
+
+    @mcp.tool(name="calibration_finish")
+    @graceful
+    def calibration_finish_tool(name: str | None = None, base: str | None = None, confirm: bool = False,
+                                filament: str | None = None, spool: str | None = None) -> dict:
+        """End of the calibration: results before / after and a NEW filament preset (copy of the filament's preset or
+        base) with them. Without confirm only the plan: show the table, the name and any warning, ask, then
+        confirm=true. Pressure advance is added as one line at the end of the filament's start G-code and only
+        works for the calibrated nozzle. Before writing, a control block is sliced and checked for the values; its
+        G-code (control_print) can be printed as a last test. No existing preset is changed. spool = tracked spool
+        (id / name) that gets the preset. PrusaSlicer shows the preset after its next start."""
+        return calibration_finish(name, base, confirm, filament, spool)
 
     @mcp.tool(name="series_plan")
     @graceful
@@ -10906,10 +12251,17 @@ def cli(args):
                                            "--confirm" in args)
             elif cmd == "calib":  # calib max_flow [start=15 end=35 step=2.5 temperature=225] | calib read [z=31] [tile=5]
                 kv = dict(a.split("=", 1) for a in args[2:] if "=" in a)
-                for k in ("speeds", "flows"):
+                for k in ("speeds", "flows", "values"):  # calib read values=139.95,20.12,...
                     if k in kv:
                         kv[k] = kv[k].split(",")
-                r = calibration_read(**kv) if args[1] == "read" else calibration_build(args[1], **kv)
+                if args[1] == "cycle":  # calib cycle start level=quick | calib cycle build | calib cycle
+                    r = calibration_cycle(args[2] if len(args) > 2 and "=" not in args[2] else "status", **kv)
+                elif args[1] == "result":  # calib result z=31
+                    r = calibration_result(**kv)
+                elif args[1] == "finish":  # calib finish [name="..."] [--confirm]
+                    r = calibration_finish(confirm="--confirm" in args, **kv)
+                else:
+                    r = calibration_read(**kv) if args[1] == "read" else calibration_build(args[1], **kv)
             elif cmd == "series":  # series 14 deadline=15:00 sleep_from=00:30 sleep_to=07:00 done=2 [--after]
                 kv = dict(a.split("=", 1) for a in args[2:] if "=" in a)
                 r = series_plan(args[1], after_current="--after" in args, **kv)
@@ -10989,6 +12341,12 @@ def cli(args):
                     r = s.build_index()
                 elif cmd == "where":
                     r = s.where(args[1])
+                elif cmd == "show":
+                    r = s.show(args[1], seconds=float(args[2]) if len(args) > 2 else 5, switch_mode=confirm)
+                    print(json.dumps(r, indent=2, ensure_ascii=False), flush=True)
+                    if hasattr(s, "frame"):
+                        s.frame.thread.join()  # the frame lives in this process
+                    return
                 elif cmd == "presets":
                     r = s.list_presets(args[1] if len(args) > 1 else "filament")
                 elif cmd == "preset":

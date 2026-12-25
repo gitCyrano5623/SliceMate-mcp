@@ -1,6 +1,6 @@
-# SliceMate-mcp v2.4.0: Technical Documentation
+# SliceMate-mcp v2.6.2: Technical Documentation
 
-Documents v2.4.0. Sections marked "Added in" or "since" describe the version in which a part was introduced.
+Documents v2.6.2. Sections marked "Added in" or "since" describe the version in which a part was introduced.
 
 ## 1. Overview
 
@@ -8,7 +8,7 @@ SliceMate-mcp (formerly PrusaSlicer Live MCP) is a local Model Context Protocol 
 
 | Item | Value |
 | --- | --- |
-| Version | 2.4.0 |
+| Version | 2.6.2 |
 | Target | PrusaSlicer 2.9.8, FFF printers, Windows 11 26H2 64-bit |
 | Tested on | Prusa CORE One+ profile, PrusaSlicer 2.9.7 and 2.9.8, Windows 11 26H2, monitors at 216 DPI (5K) and 144 DPI. Other setups may work but are untested |
 | Transport | MCP over stdio, started by the Claude desktop app via `uv run` |
@@ -26,7 +26,7 @@ SliceMate-mcp (formerly PrusaSlicer Live MCP) is a local Model Context Protocol 
 
 ## 2. Abilities
 
-The server exposes 85 MCP tools in twenty-two groups. Every tool returns a JSON object; failures come back as `{"ok": false, "error": ...}`, never as a server exception.
+The server exposes 88 MCP tools in twenty-two groups. Every tool returns a JSON object; failures come back as `{"ok": false, "error": ...}`, never as a server exception.
 
 | Group | Tool | Parameters | What it does | Touches GUI |
 | --- | --- | --- | --- | --- |
@@ -42,6 +42,7 @@ The server exposes 85 MCP tools in twenty-two groups. Every tool returns a JSON 
 | Snapshots | `snapshot_list` | none | Saved snapshots with date, project, presets, note | none |
 | Snapshots | `snapshot_diff` | `name`, `other`? | Changes between a snapshot and the live project or another snapshot | navigates |
 | Snapshots | `snapshot_restore` | `name`, `dry_run` | Undo: writes differing values back as a batch; reports preset changes first | writes |
+| Index | `show_setting` | `key`, `tab`?, `seconds`, `switch_mode` | Learning mode: opens the page, scrolls to the setting, draws a frame around it; no value is changed, the view stays there | navigates |
 | Index | `where_is` | `key` | Tab and page from the index, no GUI action | none |
 | Index | `rebuild_index` | none | Walks all pages (\~25-30 s), saves the index, restores the user's view | navigates |
 | Manual | `explain_setting` | `key`, `include_current` | Definition, unit, range, values, default, location, dependencies, warnings, note; optionally the live value | optional |
@@ -164,7 +165,10 @@ The server exposes 85 MCP tools in twenty-two groups. Every tool returns a JSON 
 | Files without the GUI | `model_cut` | `file, axis, positions, parts, object_index, pins, pin_diameter, pin_depth, plate, config` | Cut a model into closed parts, optional pin holes | no (new files in models/) |
 | Files without the GUI | `model_split` | `file, object_index, plate, config` | Unconnected bodies as separate STL files | no (new files in models/) |
 | Spools | `spool_save`, `spool_list`, `spool_check`, `spool_use` | see README | Remaining filament per spool, enough for a print, booking on request | spools.json only |
-| Calibration | `calibration_build`, `calibration_read` | see README | Test G-code for max flow, temperature, ironing; result as settings | no (new files in calibration/) |
+| Calibration | `calibration_build`, `calibration_read` | see README | Test G-code for max flow, temperature, pressure advance, flow, retraction, shrinkage, ironing; result as settings | no (new files in calibration/) |
+| Calibration | `calibration_cycle` | `action, level, config, filament, test, start, end, step` | Guided calibration, one session per filament and nozzle | no (new files in calibration/) |
+| Calibration | `calibration_result` | `z, tile, test, filament` | Reading of the printed test of the session | no (session file) |
+| Calibration | `calibration_finish` | `name, base, confirm, filament, spool` | Before / after, new filament preset, control print | yes: one new file in PrusaSlicer's filament folder, confirm needed |
 | Planning | `series_plan` | see README | Plates, start times, deadline, filament for a series | no |
 | Windows | `project_open`, `prusaslicer_window` | `file, confirm` / `project, pid` | Project copy in a new window, choice of the window | opens a program window, confirm needed |
 | Presets | `filament_preset_create` | `name, base, changes, notes, confirm` | New filament preset as a full copy with changes | yes: one new file in PrusaSlicer's filament folder, confirm needed |
@@ -750,6 +754,10 @@ The offline test simulates a checkbox that reacts after 0 to 4 readings; the pre
 | Max flow | Single-wall loop 110 x 40 mm in vase mode, layer 0.5 x nozzle, line 1.25 x nozzle, ridges at the steps | Wall speed lines (`G1 F`) rewritten per step: speed = flow / cross-section, taken from PrusaSlicer's own extrusion |
 | Temperature | Two pillars, a bridge and a 45-degree nose per step | `M104` at the first layer of a step |
 | Ironing | Up to 9 tiles, told apart by notches | Per-object settings |
+| Pressure advance (2.5.0) | Hollow 90 x 50 mm box with sharp corners, two walls, seam at the back, ridges at the steps | `M572 S` at the first layer of a step |
+| Pressure lines (2.5.2) | One 80 mm line per value on the bed, 20 mm slow, 40 mm fast, 20 mm slow, numbered in thousandths, in a thin frame | `M572 S` before each line |
+
+The pressure advance tower keeps the user's speeds, line widths and layer height, because the corners must look as in a real print. The self-check looks at the value that is active at every printed move; one foreign value in a step and the file is deleted. After the last step the file's own value is set again unless the end G-code resets it.
 
 Wide, thick lines keep the speed moderate, so the test shows the melt limit and not the acceleration; `full_speed_pct` says how much of the long wall runs at full flow. `M220` is not used because it could stay active after a cancelled print. The finished file is measured; if a step deviates, the file is deleted. The config's nozzle is compared with the printer's via PrusaLink and a mismatch is refused.
 
@@ -766,6 +774,22 @@ Start = end of the previous plate + change time, moved to the next waking time i
 `DATA_DIR` is the script folder unless the environment variable `SLICEMATE_DATA` names another one. All `*_DIR` / `*_FILE` constants for user files build on it; only `prusaslicer_manual.json` is always read next to the script (`APP_DIR`). A separate data folder is created on start and gets the included `settings_index.json` and `recipes/` once; existing files are never overwritten.
 
 The bundle (`.mcpb`, manifest 0.4, server type `uv`) contains the script, the manual, the index and the recipe. Its manifest starts the script with `uv run` and sets `SLICEMATE_DATA` to `SliceMate` in the user folder, because Claude Desktop replaces the program folder on an update.
+
+Flow tiles (2.6.0): up to 9 solid tiles 26 x 26 mm, sliced normally; then the filament amount (`E`) of every extruding move inside a tile is multiplied by its factor, from the second layer on. Paths, speeds and retractions stay. The amounts per tile are measured in both files and compared. The result is the extrusion multiplier used for slicing times the factor of the best tile.
+
+The line test is the standard since 2.5.2. PrusaSlicer slices only the frame with the user's config, so heating, probing area and end G-code are its own; SliceMate inserts the lines after the last layer with the amount of filament per mm that PrusaSlicer used for the frame. The fast speed is limited to 80 % of the flow limit, 150 mm/s and the outer wall speed. Values, speeds and amounts are measured in the finished file. On the first printed tower (0.6 mm, ePLA, 225 deg C) the corners were rough from 9 mm on at every value, although the base with 0.019 was clean: a height effect, probably heat. The tower therefore no longer switches off the minimum layer time.
+
+### 4.59 Guided calibration (2.5.0)
+
+One JSON file per filament and nozzle in `calibration/sessions/`, next to an `.ini` copy of the settings the session started with, so later exports cannot change the basis. The previous version is kept as `.bak`; `restart` renames the old session to `.old`.
+
+- **Order:** temperature, max flow, pressure advance, finer pressure advance, flow, finer flow, ironing (`CALIB_LEVELS`). Every test is built with the results before it (`calib_found`); pressure advance goes into the start of the G-code (`set_pressure_advance`).
+- **Consistency:** a changed result makes the later ones `outdated`; they are not used until they are measured again. A best pressure advance at the end of the range is not stored, the next test continues upwards.
+- **Preset:** `filament_preset_create` copies the filament's preset. The first layer temperature keeps its distance to the other layers. Temperature and flow limit that were not measured come from the settings the tests were printed with, because a project may differ from the saved preset (`taken_from_project`).
+- **Pressure advance in the preset:** Prusa writes `M572` in several forms, some with nested conditions. Editing a number inside them would be fragile, so one line is added at the end, and the last `M572` wins: `{if nozzle_diameter[filament_extruder_id]==0.6 and nozzle_high_flow[filament_extruder_id]}M572 S0.023{endif} ; SliceMate calibration`. A new calibration of the same nozzle replaces its line, another nozzle gets its own.
+- **Range (2.5.1):** the pressure advance test starts at 0 and ends at about twice Prusa's PLA value for the nozzle (`CALIB_PA_RANGE`). `active_pressure_advance` reads the current value from the preset text (plain number, Prusa's list per nozzle, own line); if it would be in the upper quarter, the range is widened.
+- **Project and preset (2.5.1):** `calib_preset_diff` compares temperatures, flow limit and extrusion multiplier; differences are shown at the start (`preset_differs`).
+- **Control print:** before the preset is written, a 40 x 40 x 10 mm block is sliced with its values, and temperatures, flow limit and the active `M572` are read from the G-code. A deviation stops the creation. The G-code stays in `calibration/`.
 
 ## 5. Safety model
 
@@ -1010,10 +1034,34 @@ Since 1.10.0 the folder also holds `snapshots/` (created by the server on the fi
 | Checkbox state from colour | A theme or colour change in PrusaSlicer would break detection | Threshold is size- and DPI-independent; covered by the test suite |
 | Fallback wheel stepping for choices | Passes intermediate values if the list cannot be opened | Used only when list + OCR fail; guard checks after every step |
 
+**Retraction, shrinkage and problem mode (2.6.2)**
+
+Retraction: PrusaSlicer has no retraction per height. The two posts are sliced normally, then `set_retractions()` scales every retraction inside a section. A retraction with wipe consists of several `E-` moves; `retraction_events()` groups them with the move that gives the filament back. Start and end G-code and the foot stay as they are. The finished file is measured again: length per section, and the printed filament must be the same as before. Default: seven sections in 0.2 mm steps from one step below the current value, at most 2.5 mm for direct drive.
+
+Shrinkage: an L with 15 mm arms. Long minus short measure cancels the constant error of the walls (`shrinkage_from()`). Every measured face is at least 15 mm high (the slider of a caliper needs about 5 mm above the table), with 25 mm or more free beside the 20 mm blocks. Bottom edges and corners are chamfered. Blocks that do not fit the 15 mm posts by more than 0.08 mm are replaced by the posts. The range assumes +-0.04 mm per reading; a compensation is recommended only if the whole range is above 0. The sliced outline is checked against the targets before the file is kept.
+
+Problem mode: `PROBLEM_TESTS` links a defect to the calibration tests that find the value; `diagnose_print` returns them as `tests`.
+
+**Optional companion: Windows-MCP**
+
+SliceMate does not call or need it. Claude uses it beside SliceMate for files, programs and updates (tested with 0.9.1). It has full access to the PC and can see the notification with the one-time print code, so the code is then a reminder, not a barrier. Setup and notes: README.
+
+**Learning mode (2.6.1)**
+
+`Slicer.show()` finds the field with `locate()`, raises the PrusaSlicer window without activating it (topmost and back), scrolls the page with `WM_VSCROLL` until the field is visible (`into_view()`) and starts a `SettingFrame`. The frame is a layered, click-through, never activated window whose region is a ring, so the inside is a real hole. It has its own thread and message loop, checks the position every 50 ms, hides while another program covers the field, and blinks (0.4 s on, 0.2 s off), closes after 5 s (3-60 s possible), on a page change or when a new frame is shown.
+
+`frame_box()` computes the box: labels and units are painted by PrusaSlicer and are no windows, so the box runs from the start of the line (or the previous field in it) to the field plus the width of the unit text. If the GUI mode hides the setting, nothing is switched: the result names the mode it needs (`switch_mode=true` switches it and leaves it so).
+
 **Version history**
 
 | Version | Changes |
 | --- | --- |
+| 2.6.2 | Retraction and shrinkage tests, problem mode; 89 tools |
+| 2.6.1 | Learning mode `show_setting`: frame around a setting; 89 tools |
+| 2.6.0 | Flow calibration with tiles; 88 tools |
+| 2.5.2 | Line test for pressure advance, standard in the guided calibration; 88 tools |
+| 2.5.1 | Single tests, pressure advance range by nozzle, differences between project and saved preset; 88 tools |
+| 2.5.0 | Pressure advance tower, guided calibration (`calibration_cycle`, `calibration_result`, `calibration_finish`); 88 tools |
 | 2.4.0 | MCPB bundle for Claude Desktop, data folder `SLICEMATE_DATA`; 85 tools |
 | 2.3.1 | printables\_download reports Printables' browser check clearly (`blocked`, model link); live test accepts it; 85 tools |
 | 2.3.0 | compare\_variants restore fix, calibration tests, series planner, project\_open, reference for 2.9.8; 85 tools |
