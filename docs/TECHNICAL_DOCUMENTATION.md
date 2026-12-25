@@ -10,7 +10,7 @@ SliceMate-mcp (formerly PrusaSlicer Live MCP) is a local Model Context Protocol 
 | --- | --- |
 | Version | 2.6.4 |
 | Target | PrusaSlicer 2.9.8 with the interface set to English, FFF printers, Windows 11 26H2 64-bit |
-| Tested on | Prusa CORE One+ profile, PrusaSlicer 2.9.7 and 2.9.8, Windows 11 26H2, monitors at 216 DPI (5K) and 144 DPI. Other setups may work but are untested |
+| Tested on | PrusaSlicer 2.9.8 (English) and Prusa CORE One+ Gen2, Windows 11 26H2, monitors at 216 DPI (5K) and 144 DPI. Other setups may work but are untested |
 | Transport | MCP over stdio, started by the Claude desktop app via `uv run` |
 | Size | One Python file, 2 JSON data files, test suite, manual builder |
 
