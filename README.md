@@ -1,12 +1,14 @@
-# SliceMate-mcp v2.6.3
+# SliceMate-mcp v2.6.4
 
-A local MCP server that lets Claude read and change settings **live in the project currently open in [PrusaSlicer 2.9.8](https://github.com/prusa3d/prusaslicer/releases#release-version_2.9.8)** on Windows. It also switches presets and runs menu commands, with a reference manual for every setting.
+A local MCP server that lets Claude read and change settings **live in the project currently open in [PrusaSlicer 2.9.8](https://github.com/prusa3d/PrusaSlicer/releases/tag/version_2.9.8)** on Windows. It also switches presets and runs menu commands, with a reference manual for every setting.
 
-- No cloud service and no preset files: it talks to the running PrusaSlicer window with Win32 messages.
+- No cloud service. Settings are changed in the running PrusaSlicer window with Win32 messages, not in preset files. A new filament preset is written only when you ask for one; existing presets are never overwritten.
 - The real mouse and keyboard focus are never touched.
 - Every change is read back. Greyed-out and G-code fields are refused. PrusaSlicer dialogs are never answered by the MCP.
 
 Tested with PrusaSlicer 2.9.7 and 2.9.8 (FFF, Prusa CORE One+) on Windows 11, on monitors with 144 and 216 DPI. Other printers and Windows setups are untested.
+
+**PrusaSlicer must be set to English** (Configuration > Language). SliceMate finds buttons and settings by their English texts; in another language it stops with a clear message.
 
 > **Unofficial community project.** Not affiliated with or endorsed by Prusa Research or Anthropic. PrusaSlicer, PrusaLink, Printables and CORE One belong to Prusa Research, Claude belongs to Anthropic. The code was written with Anthropic Claude, using the models "Opus" and "Fable". Use it at your own risk, and stay near the printer when you start a print through it.
 
@@ -17,12 +19,14 @@ Install everything from an **elevated Command Prompt (CMD)**: press the Windows 
 **1. Install or update the programs.** Run these commands one after the other. Close PrusaSlicer if it opens after the installation.
 
 ```bat
-winget install --id Prusa3D.PrusaSlicer -e
+winget install --id Prusa3D.PrusaSlicer -e --version 2.9.8
 winget install --id astral-sh.uv -e
 winget install --id Anthropic.Claude -e
 ```
 
-Already installed? The same commands update them. Leave out the last one if your Claude app comes from the Microsoft Store. You don't need to install Python: [uv](https://docs.astral.sh/uv/) uses the one you have or downloads a suitable version.
+SliceMate is made for PrusaSlicer 2.9.8, so the first command installs exactly that version; PrusaSlicer 3.0 is not supported yet. Set PrusaSlicer to English: Configuration > Language (the second-last menu), then restart it.
+
+uv or Claude already installed? The same commands update them. Leave out the last one if your Claude app comes from the Microsoft Store. You don't need to install Python: [uv](https://docs.astral.sh/uv/) uses the one you have or downloads a suitable version.
 
 **2. Check uv.** Close the window and open a new elevated Command Prompt, so that Windows finds uv:
 
@@ -104,13 +108,13 @@ The printer connection is optional and off by default. No telemetry. Network acc
 
 By default all these files are next to the script. The environment variable `SLICEMATE_DATA` moves the files written by the server and `prusalink.json` to another folder; the bundle sets it to `SliceMate` in your user folder.
 
-Both JSON files start with an `_about` section that explains their fields. JSON allows no comments, so the code simply ignores `_about`.
+`settings_index.json`, `prusaslicer_manual.json` and the recipes start with an `_about` section that explains their fields. JSON allows no comments, so the code simply ignores `_about`.
 
 ## Requirements
 
-- Windows 11 26H2, 64-bit; PrusaSlicer 2.9.8 (FFF printer).
+- Windows 11 26H2, 64-bit; PrusaSlicer 2.9.8 (FFF printer), interface language English.
 - Python 3.11 or newer, 64-bit (tested with 3.14). You don't have to install it yourself: uv uses an installed version or downloads a suitable one.
-- [uv](https://docs.astral.sh/uv/) installed (tested with 0.13.10). The dependencies are declared in the script header (PEP 723), and uv installs them on first start:
+- [uv](https://docs.astral.sh/uv/) installed (tested with 0.14.0). The dependencies are declared in the script header (PEP 723), and uv installs them on first start:
   - `mcp>=1.2,<2`: mcp 2.x removed `FastMCP`.
   - `winrt-runtime`, `winrt-Windows.Foundation`, `winrt-Windows.Foundation.Collections`, `winrt-Windows.Media.Ocr`, `winrt-Windows.Graphics.Imaging`, `winrt-Windows.Storage.Streams`, `winrt-Windows.Globalization`: access to Windows OCR, which is built into Windows. An OCR language must be installed; English or German both work.
 - Optional, only for `printer_camera`: ffmpeg (tested with 9.1, `winget install Gyan.FFmpeg`). Found on PATH or in the WinGet folder.
@@ -196,7 +200,7 @@ Restart the Claude app after every code change. The server log is at
 | `project_open` | Open a project copy written by SliceMate (`slices\`, `backups\`) in a NEW PrusaSlicer window, after your OK. Your open project stays as it is, saved or not. PrusaSlicer asks how to load the file: choose "Open as project" |
 | `prusaslicer_window` | List the open PrusaSlicer windows or choose the one the tools work with (`prusaslicer_status` shows `other_windows`) |
 | `calibration_build` | Ready-to-print test G-code in `calibration\`: `max_flow` (tower, 15-35 mm3/s in 2.5 steps), `temperature` (bridges, overhangs, stringing gap), `retraction` (two posts, seven retraction lengths, against hairs), `shrinkage` (L-shaped part for a caliper, X, Y and Z), `pressure_lines` (numbered lines on the bed for pressure advance, range by nozzle), `pressure_advance` (the same as a tower), `flow_tiles` (tiles with -6 to +6 % filament, no scale needed) or `ironing` (up to 9 tiles, speed x flow). Uses the settings of a G-code / .3mf / .ini, refuses settings for another nozzle than the printer's, and measures every step in the finished file |
-| `calibration_read` | Turns what you saw (height or tile) into settings; max flow with 12 % safety margin (`CALIB_MARGIN`) |
+| `calibration_read` | Turns what you saw or measured (height, line, tile, section, or the caliper values of the shrinkage test) into settings; max flow with 12 % safety margin (`CALIB_MARGIN`) |
 | `calibration_cycle` | Guided calibration of a filament, see [below](#guided-filament-calibration): start, continue, build the next test, skip, restart |
 | `calibration_result` | Enter what you saw on the printed test; says what comes next and which older results no longer fit |
 | `calibration_finish` | Results before / after and, after your OK, a new filament preset, checked with a sliced control print |
@@ -206,7 +210,7 @@ Restart the Claude app after every code change. The server log is at
 | `gcode_verify` | Does a G-code (newest export by default) really contain these settings? Expected values in GUI notation (`{"fill_density": "20%", "seam_position": "Rear"}`), converted with the file's own config and compared with its config block: matched, mismatches (expected / actual), missing, skipped. Read only |
 | `inspect_print_file` | What is in a `.gcode` / `.3mf` before printing: PrusaSlicer version and export time, presets, key settings (layers, walls, infill, supports, brim, temperatures), estimates (time, filament, cost), objects, thumbnails, and whether `gcode_risk_report` ran on exactly this file version (also shown in the `printer_upload` confirmation). Read only |
 | `ini_profile` / `ini_profile_list` | Write a complete PrusaSlicer config file `profiles/<name>.ini`: base = an export, a saved `.3mf` or an `.ini` (default: newest export), plus a snapshot and / or changes in GUI notation (`20%`, `on`, `Rear`, `retract_length[1]`); text fields are reported as skipped. PrusaSlicer's own CLI reads it back headless (temporary data folder). Nothing is loaded: File > Import > Import Config is your step |
-| `diagnose_print` | Print defect diagnosis (stringing, warping, poor adhesion, under / over-extrusion, elephant foot, sagging bridges, curling overhangs, zits, top surface gaps, ringing, weak layers, layer shift; free text works): causes in order, involved settings with page, current and proposed value (active filament overrides first), manual checks, a `proposed_batch` for `set_settings`. Read only; without a defect the newest `print_feedback` issue is used |
+| `diagnose_print` | Print defect diagnosis (stringing, warping, poor adhesion, under / over-extrusion, elephant foot, sagging bridges, curling overhangs, zits, top surface gaps, ringing, weak layers, layer shift, bulging corners, wrong dimensions; free text works): causes in order, involved settings with page, current and proposed value (active filament overrides first), manual checks, a `proposed_batch` for `set_settings`. Names the calibration test that finds the right value, if there is one. Read only; without a defect the newest `print_feedback` issue is used |
 | `object_overrides` / `object_setting_set` / `object_setting_remove` | Live per-object overrides (incl. unsaved): list, change an existing one with read-back, remove one (`confirm=true`). New overrides: right-click the object in PrusaSlicer > Add settings |
 | `object_settings` | Per-object / per-part / per-layer-range overrides of the project (or any .3mf), with the global value; read only |
 | `gcode_risk_report` | Risk check of an exported ASCII G-code before printing: volumetric flow vs. filament limit, feedrate / acceleration vs. machine limits, warping (ASA/ABS/PC/PA, large first layer, no brim), long unsupported bridge spans (free span over the layer below; internal bridges over infill are not rated), layers faster than the cooling time; each finding with severity, layer, Z, line, evidence, advice. Read only, ~15 s per 100 MB |
@@ -232,6 +236,7 @@ uv run slicemate_mcp.py --cli get fill_density
 uv run slicemate_mcp.py --cli set fill_angle 45 --dry-run
 uv run slicemate_mcp.py --cli presets filament
 uv run slicemate_mcp.py --cli explain fill_pattern
+uv run slicemate_mcp.py --cli show seam_position [seconds]   # learning mode: blinking frame around the setting
 uv run slicemate_mcp.py --cli run "View/Top"
 uv run slicemate_mcp.py --cli slice
 uv run slicemate_mcp.py --cli batch ironing=on ironing_speed=20 --dry-run
@@ -254,7 +259,7 @@ uv run slicemate_mcp.py --cli layer 47 | layer z=12.4 [file=x.gcode] [width=1000
 uv run slicemate_mcp.py --cli printability [part.stl|project.3mf] [nozzle=0.4] [step=0.5]
 uv run slicemate_mcp.py --cli cost [file.gcode] [power_w=90] [price_kwh=0.339]
 uv run slicemate_mcp.py --cli edit '{"paint": [{"kind": "seam", "region": {"facing": "back"}}]}' [source=x.3mf] [--slice]
-uv run slicemate_mcp.py --cli calib max_flow temperature=225 config=part_0.6n.gcode   # temperature | ironing
+uv run slicemate_mcp.py --cli calib max_flow temperature=225 config=part_0.6n.gcode   # or temperature | pressure_lines | pressure_advance | flow_tiles | retraction | shrinkage | ironing
 uv run slicemate_mcp.py --cli calib read z=31      # or tile=5
 uv run slicemate_mcp.py --cli calib cycle start level=quick   # then: calib cycle build | calib result z=31 (or tile=18) | calib cycle
 uv run slicemate_mcp.py --cli calib finish name="My ePLA 0.6" --confirm
@@ -385,8 +390,6 @@ uv run -q @a python test_live.py --offline  # only the tests without PrusaSlicer
 uv run -q @a python test_live.py --only reset,basics   # only these test groups (names as in run(...))
 ```
 
-Rule since 2026-11-28: after a change only the groups of that feature run; the full suite runs after every third feature.
-
 Groups that need no PrusaSlicer window (`printables live`, `filament db live`, `inspect live`) also run with `--only` while PrusaSlicer is closed, so it never has to be started just for them.
 
 Long runs from another program (for example detached via `Invoke-CimMethod Win32_Process Create`) need the `--with` list above and an empty `VIRTUAL_ENV` (`set VIRTUAL_ENV= && uv run -q ... python -u test_live.py`): otherwise uv may use a foreign virtual environment without `mcp` / winrt (found 2026-11-28).
@@ -437,7 +440,7 @@ Then set `MANUAL_VERSION` in `slicemate_mcp.py` and run the tests. `build_manual
 
 ## Building the bundle
 
-The bundle needs only these files, copied into an empty folder: `mcpb/manifest.json`, `mcpb/pyproject.toml`, `slicemate_mcp.py`, `prusaslicer_manual.json`, `settings_index.json`, `README.md`, `LICENSE` and `recipes/sofa-riser-strong.json`. Then:
+The bundle needs only these files, copied into an empty folder: `mcpb/manifest.json`, `mcpb/pyproject.toml`, `slicemate_mcp.py`, `prusaslicer_manual.json`, `settings_index.json`, `README.md`, `LICENSE`, `recipes/sofa-riser-strong.json` and `docs/Shrinkage_Test_Measuring_Plan.pdf` (the last two in their folders). Then:
 
 ```powershell
 npx @anthropic-ai/mcpb validate <folder>\manifest.json
@@ -458,6 +461,7 @@ The version is in `slicemate_mcp.py`, `mcpb/manifest.json` and `mcpb/pyproject.t
 | Server does not start in Claude | Check the log file; run `uv run slicemate_mcp.py --version` in a terminal |
 | `printer_camera`: camera not reachable | Camera offline or RTSP switched off in the Prusa App; check `camera_rtsp` |
 | `printer_camera`: ffmpeg not found | Install ffmpeg (`winget install Gyan.FFmpeg`), then restart the Claude app |
+| `PrusaSlicer's interface is not set to English` | In PrusaSlicer: Configuration > Language > English, then restart PrusaSlicer |
 | Wrong settings after a PrusaSlicer update | Delete `settings_index.json` or call `rebuild_index`; run the tests |
 
 ## Contributing and security

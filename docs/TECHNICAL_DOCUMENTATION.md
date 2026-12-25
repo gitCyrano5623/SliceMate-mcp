@@ -1,6 +1,6 @@
-# SliceMate-mcp v2.6.3: Technical Documentation
+# SliceMate-mcp v2.6.4: Technical Documentation
 
-Documents v2.6.3. Sections marked "Added in" or "since" describe the version in which a part was introduced.
+Documents v2.6.4. Sections marked "Added in" or "since" describe the version in which a part was introduced.
 
 ## 1. Overview
 
@@ -8,8 +8,8 @@ SliceMate-mcp (formerly PrusaSlicer Live MCP) is a local Model Context Protocol 
 
 | Item | Value |
 | --- | --- |
-| Version | 2.6.3 |
-| Target | PrusaSlicer 2.9.8, FFF printers, Windows 11 26H2 64-bit |
+| Version | 2.6.4 |
+| Target | PrusaSlicer 2.9.8 with the interface set to English, FFF printers, Windows 11 26H2 64-bit |
 | Tested on | Prusa CORE One+ profile, PrusaSlicer 2.9.7 and 2.9.8, Windows 11 26H2, monitors at 216 DPI (5K) and 144 DPI. Other setups may work but are untested |
 | Transport | MCP over stdio, started by the Claude desktop app via `uv run` |
 | Size | One Python file, 2 JSON data files, test suite, manual builder |
@@ -891,6 +891,7 @@ The server needs Windows 11 26H2, a running PrusaSlicer 2.9.8 and uv; uv install
 | `winrt-Windows.Media.Ocr` | latest | 10.0.28000.2957 | OCR engine |
 | `winrt-Windows.Graphics.Imaging`, `winrt-Windows.Storage.Streams`, `winrt-Windows.Foundation`, `winrt-Windows.Foundation.Collections`, `winrt-Windows.Globalization` | latest | same release line | Bitmap and buffer types for OCR |
 | OCR language | at least one Windows OCR language installed | de-DE | `OcrEngine.try_create_from_user_profile_languages()` |
+| PrusaSlicer language | English (Configuration > Language) | English | menu bar read in `Slicer.__init__()`: `menu_titles()`, `gui_language_problem()`; another language stops every tool with a clear message (since 2.6.4) |
 | Claude desktop app | MCP support | Microsoft Store version | Starts the server over stdio |
 
 **Standard library only otherwise:** `ctypes` (Win32), `json`, `re`, `difflib`, `struct`, `threading`, `asyncio`, `concurrent.futures`, `pathlib`. urllib.request for PrusaLink (HTTP digest auth or X-Api-Key). No pywin32, no Pillow, no UI-automation framework.
@@ -1056,6 +1057,7 @@ SliceMate does not call or need it. Claude uses it beside SliceMate for files, p
 
 | Version | Changes |
 | --- | --- |
+| 2.6.4 | Clear message when PrusaSlicer is not set to English, PrusaSlicer 2.9.8 pinned in the install steps, measuring plan v1.0.1, README corrections; 89 tools |
 | 2.6.3 | Measuring plan (PDF) for the shrinkage test; 89 tools |
 | 2.6.2 | Retraction and shrinkage tests, problem mode; 89 tools |
 | 2.6.1 | Learning mode `show_setting`: frame around a setting; 89 tools |

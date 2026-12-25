@@ -1,6 +1,6 @@
 """
 SYNOPSIS
-    test_live.py v2.6.3 - test suite for slicemate_mcp.py
+    test_live.py v2.6.4 - test suite for slicemate_mcp.py
 
 WHAT IT TESTS
     Part 1, offline (no PrusaSlicer needed): name matching for OCR text (norm, similar), value
@@ -1419,6 +1419,9 @@ def offline_retraction_shrinkage():
         except ValueError:
             bad += 1
     check("shrinkage: missing values and wrong order refused", bad == 3, bad)
+    en, de = m.gui_language_problem(["File", "Edit", "Window", "View", "Configuration", "Help"]), m.gui_language_problem(["Datei", "Bearbeiten", "Fenster", "Anzeige", "Konfiguration", "Hilfe"])
+    check("language: English menu bar accepted, no menu bar = no verdict, German named with the way to change it",
+          en is None and m.gui_language_problem([]) is None and "Datei" in de and "Language" in de and "English" in de, (en, de))
     plan = [m.measuring_plan({"kind": "shrinkage", "arm_mm": a, "tall_mm": t}) for a, t in ((140, 120), (180, 150), (140, 0))]
     check("shrinkage: measuring plan is there, other sizes are pointed out", all(m.Path(p["measuring_plan"]).read_bytes()[:4] == b"%PDF" for p in plan)
           and "measuring_plan_note" not in plan[0] and "180 mm" in plan[1]["measuring_plan_note"] and "5 to 7" in plan[2]["measuring_plan_note"]

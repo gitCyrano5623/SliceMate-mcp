@@ -11,7 +11,7 @@
 # Copyright (C) 2026 gitCyrano5623
 """
 SYNOPSIS
-    SliceMate-mcp v2.6.3 (formerly PrusaSlicer Live MCP): a slicing assistant for PrusaSlicer, unofficial
+    SliceMate-mcp v2.6.4 (formerly PrusaSlicer Live MCP): a slicing assistant for PrusaSlicer, unofficial
     Reads and writes settings of the project currently open in PrusaSlicer 2.9.x
     (Windows), live, via Win32 messages. No mouse, no keyboard focus, no files.
 
@@ -455,7 +455,7 @@ CALIB_MARGIN = 0.12
 # folder (used by the MCPB bundle: an update replaces the program folder, never the data folder); only
 # the manual always stays next to the script. Output folders are created on first use. The
 # Slicer class refers to the *_DIR / *_FILE names below as class attributes (tests redirect them).
-VERSION = "2.6.3"
+VERSION = "2.6.4"
 MANUAL_VERSION = "2.9.8"  # PrusaSlicer version the bundled manual was generated from
 APP_DIR = Path(__file__).parent
 DATA_DIR = Path(os.environ["SLICEMATE_DATA"].strip()).expanduser() if os.environ.get("SLICEMATE_DATA", "").strip() else APP_DIR
@@ -1990,6 +1990,17 @@ class DialogOpen(RuntimeError):
     """PrusaSlicer shows a dialog: all input stops, the user decides."""
 
 
+def gui_language_problem(titles):
+    """Message when the menu bar of PrusaSlicer is not English (titles = its top-level menus), else None. The tools find
+    buttons, tabs and tooltips by their English texts ('Slice now', 'parameter name : key'), so another interface
+    language fails in unclear ways. No titles = menu bar not readable (start-up): no verdict."""
+    if not titles or "File" in titles or "Help" in titles:
+        return None
+    return ("PrusaSlicer's interface is not set to English (menu bar: " + ", ".join(titles[:6]) + "). SliceMate finds buttons and "
+            "settings by their English texts and does not work in other languages. Tell the user: in PrusaSlicer open the "
+            "second-last menu (Configuration) > Language, choose English and restart PrusaSlicer.")
+
+
 class Slicer:
     """One short-lived connection to the running PrusaSlicer. Create per tool call:
     window handles change whenever PrusaSlicer rebuilds a page."""
@@ -2002,11 +2013,25 @@ class Slicer:
         self.restored = False      # True if a minimized window was restored
         self.last_method = None    # 'list' / 'wheel' for the last choice write
         self._mode_was = None      # GUI mode before an automatic switch to a higher mode
+        problem = gui_language_problem(self.menu_titles())
+        if problem:
+            raise RuntimeError(problem)  # every tool reports it instead of failing somewhere in the GUI
         if gui and user32.IsIconic(self.main):
             # Minimized windows are not drawn: restore WITHOUT activating / stealing focus.
             user32.ShowWindow(self.main, SW_SHOWNOACTIVATE)
             time.sleep(1.0)
             self.restored = True
+
+    def menu_titles(self):
+        """Top-level names of the menu bar ('File', 'Edit', ...), [] when there is no menu bar (yet)."""
+        bar, out = user32.GetMenu(self.main), []
+        for i in range(max(0, user32.GetMenuItemCount(bar)) if bar else 0):
+            buf = ctypes.create_unicode_buffer(128)
+            user32.GetMenuStringW(bar, i, buf, 128, 0x400)  # MF_BYPOSITION
+            name = buf.value.split("\t")[0].replace("&", "").strip()
+            if name:
+                out.append(name)
+        return out
 
     @staticmethod
     def _find_main():
