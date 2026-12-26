@@ -1,4 +1,4 @@
-# SliceMate-mcp v2.7.2
+# SliceMate-mcp v2.7.2 for PrusaSlicer
 
 A local MCP server that lets Claude read and change settings **live in the project currently open in [PrusaSlicer 2.9.8](https://github.com/prusa3d/PrusaSlicer/releases/tag/version_2.9.8)** on Windows. It also switches presets and runs menu commands, with a reference manual for every setting.
 
