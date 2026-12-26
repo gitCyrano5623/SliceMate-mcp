@@ -1,6 +1,6 @@
-# SliceMate-mcp v2.6.4: Technical Documentation
+# SliceMate-mcp v2.6.5: Technical Documentation
 
-Documents v2.6.4. Sections marked "Added in" or "since" describe the version in which a part was introduced.
+Documents v2.6.5. Sections marked "Added in" or "since" describe the version in which a part was introduced.
 
 ## 1. Overview
 
@@ -8,7 +8,7 @@ SliceMate-mcp (formerly PrusaSlicer Live MCP) is a local Model Context Protocol 
 
 | Item | Value |
 | --- | --- |
-| Version | 2.6.4 |
+| Version | 2.6.5 |
 | Target | PrusaSlicer 2.9.8 with the interface set to English, FFF printers, Windows 11 26H2 64-bit |
 | Tested on | PrusaSlicer 2.9.8 (English) and Prusa CORE One+ Gen2, Windows 11 26H2, monitors at 216 DPI (5K) and 144 DPI. Other setups may work but are untested |
 | Transport | MCP over stdio, started by the Claude desktop app via `uv run` |
@@ -166,9 +166,11 @@ The server exposes 88 MCP tools in twenty-two groups. Every tool returns a JSON 
 | Files without the GUI | `model_split` | `file, object_index, plate, config` | Unconnected bodies as separate STL files | no (new files in models/) |
 | Spools | `spool_save`, `spool_list`, `spool_check`, `spool_use` | see README | Remaining filament per spool, enough for a print, booking on request | spools.json only |
 | Calibration | `calibration_build`, `calibration_read` | see README | Test G-code for max flow, temperature, pressure advance, flow, retraction, shrinkage, ironing; result as settings | no (new files in calibration/) |
-| Calibration | `calibration_cycle` | `action, level, config, filament, test, start, end, step` | Guided calibration, one session per filament and nozzle | no (new files in calibration/) |
-| Calibration | `calibration_result` | `z, tile, test, filament` | Reading of the printed test of the session | no (session file) |
+| Calibration | `calibration_cycle` | `action, level, config, filament, test, start, end, step, like` | Guided calibration, one session per filament and nozzle | no (new files in calibration/) |
+| Calibration | `calibration_result` | `z, tile, test, filament, values, file` | Reading of the printed test of the session | no (session file) |
 | Calibration | `calibration_finish` | `name, base, confirm, filament, spool` | Before / after, new filament preset, control print | yes: one new file in PrusaSlicer's filament folder, confirm needed |
+| Calibration | `calibration_report` | `filament` | Markdown report of a session | no (new file in calibration/reports/) |
+| Calibration | `patuner_results` | `hours, apply, filament` | Pressure advance and max flow from a local PrusaPATuner | session file only, with apply |
 | Planning | `series_plan` | see README | Plates, start times, deadline, filament for a series | no |
 | Windows | `project_open`, `prusaslicer_window` | `file, confirm` / `project, pid` | Project copy in a new window, choice of the window | opens a program window, confirm needed |
 | Presets | `filament_preset_create` | `name, base, changes, notes, confirm` | New filament preset as a full copy with changes | yes: one new file in PrusaSlicer's filament folder, confirm needed |
@@ -791,6 +793,18 @@ One JSON file per filament and nozzle in `calibration/sessions/`, next to an `.i
 - **Project and preset (2.5.1):** `calib_preset_diff` compares temperatures, flow limit and extrusion multiplier; differences are shown at the start (`preset_differs`).
 - **Control print:** before the preset is written, a 40 x 40 x 10 mm block is sliced with its values, and temperatures, flow limit and the active `M572` are read from the G-code. A deviation stops the creation. The G-code stays in `calibration/`.
 
+### 4.60 PATuner results, first layer test, report, new colour (2.6.5)
+
+**PATuner results.** PrusaPATuner keeps every run as an `.npz` file and computes the result when its web page asks for it. `patuner_call()` asks the page on this PC (`PATUNER_URL`, default `http://127.0.0.1:8765`) and accepts only five paths (`PATUNER_PATHS`): its settings, the two lists of saved runs and the analysis of one saved run of each kind. Paths that start, cancel or change something are refused before any request, and so is an address that is not this PC; no proxy is used. `patuner_results()` takes the newest runs (at most three of each kind, not older than `hours`), keeps those at the temperature of the newest one, and returns pressure advance as their mean (rounded to 0.001) and max flow as the lowest value (rounded down to 0.5; PATuner's own safety margin is already in it). Runs that differ by more than 0.006 are pointed out. With `apply` the values are stored through `calib_store_external()` as results of `max_flow` and `pressure_advance` (source "PATuner"), the finer pressure advance test is marked as skipped, and later results become outdated when a value changed, exactly as after a printed test. Another nozzle than the session's is refused; a temperature more than 5 deg C away from the session's gives a warning. No new package is needed (no numpy). Checked against the adapted PATuner 0.2.2 with the runs of 2026-12-25: 0.0305 and 0.0293 give 0.030, 22.95 and 22.1 give 22.
+
+**First layer test.** `calibration_build("first_layer")` slices tiles of exactly one layer with the user's own first layer settings. `scale_tiles(..., first_layer=True)` then changes only the extruded amount in the first layer of each tile (default -10 to +10 % in steps of 5); no height, speed or path changes, so the test cannot bring the nozzle closer to the bed. The finished file is measured again per tile. More filament in the same gap presses the line on as much as a lower nozzle with the normal amount does; `first_layer_offset()` turns the best tile into that change of the Z offset: `height x (1 / (1 + percent / 100) - 1)`, for example +5 % at 0.2 mm = -0.010 mm. `calibration_read` returns "nothing to change" for the unchanged tile, otherwise the new `z_offset` (a printer setting, not part of the filament preset; `calibration_finish` lists it under `printer_settings`). Printed once on 2026-12-26 (0.6 mm high flow nozzle, PLA, 0.2 mm first layer): the tiles show the expected order (-10 % not fully closed, +5 and +10 % rough on top) and the reading was "nothing to change". Limit: the equivalence is an approximation, and the size of a Z offset correction has not been verified on a printer yet.
+
+**Test built outside the session.** A session only knows the tests it built itself (`tests` in the session file). A test made with `calibration_build` alone has a step list next to it but no link to a session, so `calibration_result` answered "no test built". Now this message lists the test files in `calibration/` that fit the open step (`calib_test_files()`: same kind of test, filament and nozzle, newest first, at most three), and `calibration_result(file=...)` takes such a file into the session (`calib_adopt_test()`) before reading it. A file for another filament, another nozzle or another kind of test is refused with the reason, and nothing is stored. The result is marked (`adopted` in the session, `taken_over` in the answer), because the file was sliced with its own settings and not with the session's results so far. Nothing is taken over without the explicit `file`.
+
+**Report.** `calibration_report()` writes the session as Markdown: a head with filament, nozzle and level, the values before / after (`CALIB_NAMES`), every test with status, result, source (test file, "PATuner" or "taken over from ...") and date, and all readings from the session's history. The file gets a new name in `calibration/reports/` and is opened with mode `x`, so nothing is overwritten.
+
+**Same filament, new colour.** `calib_session_start(..., like=...)` creates the session of the new preset and copies the results of the other session. Results of the steps of the chosen level (default `recheck`: temperature and flow) get the status `copied`: they count as open, their own test is built around the copied value, and `calib_found()` uses them until that test is read. All other results are taken over as done (`copied_from`). When a re-checked value differs, `calib_outdate()` marks the later taken-over results as outdated, as for any changed result, and `calib_view()` says so (`reused_note`). Another nozzle, the same filament or a second source for a running session are refused.
+
 ## 5. Safety model
 
 The tool never decides for the user where PrusaSlicer asks, and never writes where a write would be silently ignored or harmful. Each safeguard has a defined result field.
@@ -1057,6 +1071,7 @@ SliceMate does not call or need it. Claude uses it beside SliceMate for files, p
 
 | Version | Changes |
 | --- | --- |
+| 2.6.5 | PATuner results (`patuner_results`), first layer test, calibration report, same filament in a new colour (`like`); 91 tools |
 | 2.6.4 | Clear message when PrusaSlicer is not set to English, PrusaSlicer 2.9.8 pinned in the install steps, measuring plan v1.0.1, README corrections; 89 tools |
 | 2.6.3 | Measuring plan (PDF) for the shrinkage test; 89 tools |
 | 2.6.2 | Retraction and shrinkage tests, problem mode; 89 tools |

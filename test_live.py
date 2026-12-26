@@ -1,6 +1,6 @@
 """
 SYNOPSIS
-    test_live.py v2.6.4 - test suite for slicemate_mcp.py
+    test_live.py v2.6.5 - test suite for slicemate_mcp.py
 
 WHAT IT TESTS
     Part 1, offline (no PrusaSlicer needed): name matching for OCR text (norm, similar), value
@@ -169,6 +169,7 @@ def offline():
     run("retraction and shrinkage offline", offline_retraction_shrinkage)
     run("calibration session offline", offline_calib_session)
     run("calibration finish offline", offline_calib_finish)
+    run("calibration extras offline", offline_calib_extras)
     run("series offline", offline_series)
     run("project open offline", offline_project_open)
     run("cost offline", offline_cost)
@@ -1539,6 +1540,219 @@ def offline_calib_session():
         check("calib session: wrong names refused, damaged file reported", bad == 4, bad)
     finally:
         m.CALIB_DIR, m.calibration_build, m.CALIB_KIND = old
+
+
+def offline_calib_extras():
+    """v2.6.5: first layer test (amount only in layer 1, reading -> Z offset), PATuner results (simulated web
+    page: mean / lowest, stored in the session, only reading paths, only this PC), report, same filament in
+    another colour (results taken over, re-checked, outdated when the temperature differs), a test built outside the
+    session entered with file=."""
+    import json, os, tempfile
+    d = m.Path(tempfile.mkdtemp())
+    src, dst = str(d / "a.gcode"), str(d / "b.gcode")
+    lines = ["G90", "M83", "G1 X5 Y5 F3000", "G1 X200 E9 ; purge"]
+    for n in (1, 2):
+        lines += [";LAYER_CHANGE", f";Z:{n * 0.2:.1f}", ";TYPE:Solid infill"]
+        for x in (10, 50):
+            lines += [f"G1 X{x} Y10 F9000", "G1 E.7 F2400", f"G1 X{x + 20} Y10 E1.5 F3000", f"G1 X{x} Y20 E.5", "G1 E-.5 F2400"]
+    open(src, "w").write("\n".join(lines) + "\n")
+    boxes = [(9, 9, 31, 31), (49, 9, 71, 31)]
+    m.scale_tiles(src, dst, boxes, [0.9, 1.1], first_layer=True)
+    got = [[round(v, 4) for v in t] for t in m.measure_tiles(dst, boxes)]
+    z = [ln for ln in open(dst).read().splitlines() if ln.startswith(";Z:") or " Z" in ln]
+    check("first layer: amount changed in layer 1 only, heights untouched", got == [[1.8, 2.0], [2.2, 2.0]] and z == [";Z:0.2", ";Z:0.4"], (got, z))
+    check("first layer: more filament = nozzle closer, less = further away", m.first_layer_offset(10, 0.2) == -0.018
+          and m.first_layer_offset(-10, 0.2) == 0.022 and m.first_layer_offset(0, 0.25) == 0)
+    f = d / "fl.gcode"
+    steps = [{"tile": i, "value": v, "z_offset_change": m.first_layer_offset(v, 0.2)} for i, v in enumerate((-10, -5, 0, 5, 10), 1)]
+    m.Path(str(f) + ".json").write_text(json.dumps({"kind": "first_layer", "filament": "Test PLA", "nozzle_mm": 0.6, "layer_height_mm": 0.2, "z_offset": -0.01, "steps": steps}))
+    mid, more, end = (m.calibration_read(str(f), tile=t) for t in (3, 4, 5))
+    check("first layer: middle tile = nothing to change", mid["settings"] == {} and "right as it is" in mid["note"], mid)
+    check("first layer: +5 % -> Z offset 0.01 lower than before, named as a printer setting", more["settings"] == {"z_offset": "-0.02"}
+          and more["z_offset_before"] == -0.01 and "Printer Settings" in more["note"] and "end of the range" not in more["note"], more)
+    check("first layer: best tile at the end is pointed out", end["settings"] == {"z_offset": "-0.028"} and end["note"].startswith("best at the end"), end)
+    try:
+        m.calibration_read(str(f), tile=9)
+        bad = False
+    except ValueError:
+        bad = True
+    check("first layer: wrong tile refused, known as a level and for poor adhesion", bad and m.CALIB_LEVELS["first_layer"] == ("first_layer",)
+          and m.CALIB_ORDER[-1] == "first_layer" and m.PROBLEM_TESTS["poor_adhesion"][0][0] == "first_layer" and "first_layer" in m.CALIB_READ)
+
+    old = (m.CALIB_DIR, m.calibration_build, m.CALIB_KIND, m.patuner_call, m.PATUNER_URL)
+    m.CALIB_DIR, m.CALIB_KIND = d / "calibration", {"pressure_advance_fine": "pressure_advance", "flow": "flow_tiles", "flow_fine": "flow_tiles"}
+    cfg = d / "base.ini"
+    ini = ('filament_settings_id = "{}"\nnozzle_diameter = {}\nnozzle_high_flow = 1\ntemperature = 215\nfilament_max_volumetric_speed = 24\n'
+           'extrusion_multiplier = 1\nstart_filament_gcode = "M572 S0.02"\n')
+    cfg.write_text(ini.format("Test PLA black", 0.6))
+    calls = []
+
+    def fake(kind, start=None, end=None, step=None, config=None, found=None, **kw):
+        calls.append((kind, dict(found or {})))
+        f = m.CALIB_DIR / f"{kind}_{len(calls)}.gcode"
+        if kind == "flow_tiles":
+            now = (found or {}).get("extrusion_multiplier", 1)
+            steps = [{"tile": i, "value": v, "extrusion_multiplier": round(now * (1 + v / 100), 4)} for i, v in enumerate(m._steps(-6, 6, 2, kind), 1)]
+        else:
+            vals = {"temperature": [230, 225, 220, 215], "max_flow": [15, 20, 25, 30]}[kind]
+            steps = [{"value": v, "z_from": 4 + 5 * i, "z_to": 9 + 5 * i} for i, v in enumerate(vals)]
+        m.Path(str(f) + ".json").write_text(json.dumps({"kind": kind, "filament": "x", "nozzle_mm": 0.6, "steps": steps}))
+        return {"ok": True, "file": str(f)}
+    now = time.time()
+    runs = {"/api/config": {"nozzle_diameter": 0.6},
+            "/api/runs": {"runs": [{"filename": "run_3.npz", "mtime_unix": now - 60, "nozzle_temp": 225, "filament_label": "ePLA"},
+                                   {"filename": "run_2.npz", "mtime_unix": now - 600, "nozzle_temp": 225},
+                                   {"filename": "run_1.npz", "mtime_unix": now - 900, "nozzle_temp": 215},
+                                   {"filename": "run_0.npz", "mtime_unix": now - 90000, "nozzle_temp": 225},
+                                   {"filename": "../x.npz", "mtime_unix": now}]},
+            "/api/flow/runs": {"runs": [{"filename": "flow_2.npz", "mtime_unix": now - 30, "nozzle_temp": 225}, {"filename": "flow_1.npz", "mtime_unix": now - 300, "nozzle_temp": 225}]},
+            "/api/runs/run_3.npz/analyse": {"analysis": {"bd_k_opt": 0.0293, "bd_k_range": [0.028, 0.031]}}, "/api/runs/run_2.npz/analyse": {"analysis": {"bd_k_opt": 0.0305}},
+            "/api/runs/run_1.npz/analyse": {"analysis": {"bd_k_opt": 0.0363}},
+            "/api/flow/runs/flow_2.npz/analyse": {"analysis": {"recommended_max_flow": 22.95}}, "/api/flow/runs/flow_1.npz/analyse": {"analysis": {"recommended_max_flow": 22.1}}}
+    asked = []
+
+    def web(path, post=False, timeout=90):
+        asked.append((path, post))
+        if not m.PATUNER_PATHS.fullmatch(path):
+            raise ValueError(path)
+        return runs[path]
+    try:
+        bad = 0
+        for url, path in (("http://192.168.1.5:8765", "/api/runs"), ("http://127.0.0.1:8765", "/api/run"), ("http://127.0.0.1:8765", "/api/cancel"),
+                          ("http://127.0.0.1:8765", "/api/runs/run_1.npz/annotate"), ("http://127.0.0.1:8765", "/api/runs/../x.npz/analyse")):
+            m.PATUNER_URL = url
+            try:
+                m.patuner_call(path)
+            except ValueError:
+                bad += 1
+        m.PATUNER_URL = "http://127.0.0.1:9"  # nothing listens there
+        try:
+            m.patuner_call("/api/runs", timeout=2)
+        except RuntimeError as e:
+            bad += "Start PATuner" in str(e)
+        check("patuner: only this PC, only reading paths, clear message when it does not run", bad == 6, bad)
+        m.calibration_build, m.patuner_call, m.PATUNER_URL = fake, web, old[4]
+        s = m.calib_session_start("standard", str(cfg))
+        m.calib_session_build(s)
+        m.calib_session_read(s, 12)  # temperature 225
+        r = m.patuner_results()
+        check("patuner: mean of the runs at the newest temperature, lowest flow rounded down, nothing stored without apply",
+              r["ok"] and r["pressure_advance"]["value"] == 0.03 and r["pressure_advance"]["from_runs"] == 2 and r["max_flow"]["value"] == 22.0
+              and "another temperature" in r["pressure_advance"]["note"] and "stored" not in r and m.calib_sessions()[0]["results"].keys() == {"temperature"}
+              and not any("x.npz" in p or "run_0" in p for p, _ in asked) and all(post == p.endswith("analyse") for p, post in asked), (r, asked))
+        r = m.patuner_results(apply=True)
+        s = m.calib_sessions()[0]
+        check("patuner: stored as results of max flow and pressure advance, finer test skipped, next step is the flow test",
+              r["stored"] == {"max_flow": 22.0, "pressure_advance": 0.03} and s["results"]["pressure_advance"]["source"] == "PATuner"
+              and s["results"]["max_flow"]["values"] == {"filament_max_volumetric_speed": 22.0} and s["results"]["pressure_advance_fine"]["status"] == "skipped"
+              and m.calib_next(s) == "flow" and "warning" not in r and "note" not in r and m.calib_found(s) == {"temperature": 225.0, "filament_max_volumetric_speed": 22.0, "pressure_advance": 0.03}, (r, s["results"]))
+        m.calib_session_build(s)
+        check("patuner: the next test is printed with the stored values", calls[-1] == ("flow_tiles", {"temperature": 225.0, "filament_max_volumetric_speed": 22.0, "pressure_advance": 0.03}), calls[-1])
+        m.calib_session_read(s, tile=5)  # +2 % -> 1.02
+        runs["/api/runs/run_3.npz/analyse"]["analysis"]["bd_k_opt"] = 0.0335
+        r = m.patuner_results(apply=True)
+        check("patuner: a changed value makes the later flow result outdated, spread of the runs warned", r["stored"]["pressure_advance"] == 0.032
+              and r["outdated"] == ["flow"] and "differ" not in r["pressure_advance"].get("warning", "") and m.calib_sessions()[0]["results"]["flow"]["status"] == "outdated", r)
+        runs["/api/runs/run_3.npz/analyse"]["analysis"]["bd_k_opt"] = 0.0293
+        runs["/api/runs/run_2.npz/analyse"]["analysis"]["bd_k_opt"] = 0.04
+        r = m.patuner_results()
+        check("patuner: runs that differ a lot are pointed out", "differ by 0.011" in r["pressure_advance"]["warning"], r["pressure_advance"])
+        runs["/api/runs/run_2.npz/analyse"]["analysis"]["bd_k_opt"] = 0.0305
+        runs["/api/config"]["nozzle_diameter"] = 0.4
+        r = m.patuner_results(apply=True)
+        check("patuner: another nozzle is refused", not r["ok"] and "0.4 mm nozzle" in r["error"], r)
+        runs["/api/config"]["nozzle_diameter"] = 0.6
+        for x in runs["/api/runs"]["runs"] + runs["/api/flow/runs"]["runs"]:
+            x["nozzle_temp"] = 240 if x.get("nozzle_temp") == 225 else x.get("nozzle_temp")
+        r = m.patuner_results(apply=True)
+        check("patuner: measured at another temperature than the calibration = warning", "measured at 240 deg C, the calibration prints at 225" in r["warning"], r.get("warning"))
+        r = m.patuner_results(hours=0.001)
+        check("patuner: no recent run = clear answer", not r["ok"] and "no run" in r["error"], r)
+
+        s = m.calib_sessions()[0]
+        m.calib_session_build(s)
+        m.calib_session_read(s, tile=4)  # flow 1.00
+        rep = m.calibration_report()
+        md = rep["markdown"]
+        check("report: values before / after, tests with source, readings, file kept under a new name",
+              "| Pressure advance (s) | 0.02 | 0.03 |" in md and "| Nozzle temperature (deg C) | 215 | 225 |" in md and "| pressure advance | done | pressure advance 0.03 | PATuner |" in md
+              and "| pressure advance fine | skipped |" in md and "height 12 mm" in md and "tile / line 4" in md and md.startswith("# Filament calibration: Test PLA black")
+              and m.Path(rep["file"]).read_text(encoding="utf-8") == md and m.Path(rep["file"]).parent.name == "reports" and "All tests of this level are done" in md, md)
+        check("report: without writing only the text", "file" not in m.calibration_report(write=False) and len(list((m.CALIB_DIR / "reports").glob("*.md"))) == 1)
+
+        # Same filament, another colour.
+        cfg2 = d / "white.ini"
+        cfg2.write_text(ini.format("Test PLA white", 0.6))
+        w = m.calib_session_start("recheck", str(cfg2), like="Test PLA black")
+        check("new colour: results taken over, temperature and flow wait for their own test",
+              [x for x in m.calib_steps(w)] == [("temperature", "copied"), ("flow", "copied")] and w["like"] == "Test PLA black"
+              and w["results"]["pressure_advance"]["status"] == "done" and w["results"]["pressure_advance"]["copied_from"] == "Test PLA black"
+              and m.calib_found(w)["pressure_advance"] == 0.03 and m.calib_next(w) == "temperature", w["results"])
+        v = m.calib_view(w)
+        check("new colour: status shows what was reused", v["like"] == "Test PLA black" and {x["test"] for x in v["reused"]} == {"max_flow", "pressure_advance"}
+              and "copied_note" in v and "reused_note" not in v, v)
+        m.calib_session_build(w)
+        check("new colour: the temperature test is built around the other filament's value", calls[-1] == ("temperature", {"temperature": 225.0}), calls[-1])
+        q = m.calib_session_read(w, 12)  # 225 again
+        check("new colour: same temperature keeps the reused results", q["stored"] and q["outdated"] == [] and w["results"]["temperature"]["status"] == "done"
+              and w["results"]["pressure_advance"]["status"] == "done" and m.calib_next(w) == "flow")
+        m.calib_session_build(w)
+        check("new colour: the flow test starts from the other filament's multiplier", calls[-1][0] == "flow_tiles" and calls[-1][1]["extrusion_multiplier"] == 1.0
+              and calls[-1][1]["pressure_advance"] == 0.03, calls[-1])
+        m.calib_session_read(w, tile=5)
+        fin = m.calibration_report(filament="white", write=False)["markdown"]
+        check("new colour: report names the source of the reused values", "| Based on | Test PLA black (results taken over) |" in fin
+              and "taken over from Test PLA black" in fin and m.calib_next(w) is None, fin)
+        cfg3 = d / "red.ini"
+        cfg3.write_text(ini.format("Test PLA red", 0.6))
+        rd = m.calib_session_start("recheck", str(cfg3), like="black")
+        m.calib_session_build(rd)
+        q = m.calib_session_read(rd, 6)  # 230: hotter than the reference
+        v = m.calib_view(rd)
+        check("new colour: another temperature makes the reused pressure advance and max flow outdated", set(q["outdated"]) == {"max_flow", "pressure_advance"}
+              and "pressure_advance" not in m.calib_found(rd) and "reused_note" in v and [x["status"] for x in v["reused"]] == ["outdated", "outdated"], (q, v))
+        bad = 0
+        cfg4 = d / "n4.ini"
+        cfg4.write_text(ini.format("Test PLA green", 0.4))
+        for fn in (lambda: m.calib_session_start("recheck", str(cfg4), like="black"), lambda: m.calib_session_start("recheck", str(cfg2), like="white"),
+                   lambda: m.calib_session_start("recheck", str(cfg2), like="nothing"), lambda: m.calib_session_start("recheck", str(cfg3), like="white")):
+            try:
+                fn()
+            except ValueError:
+                bad += 1
+        check("new colour: other nozzle, itself, unknown filament and a second source refused", bad == 4 and not m.calib_session_file("Test PLA green", 0.4, True).exists(), bad)
+        r = m.calibration_cycle("start", config=str(cfg4.with_name("blue.ini")) if (cfg4.with_name("blue.ini").write_text(ini.format("Test PLA blue", 0.6)) or True) else None, like="black")
+        check("new colour: the tool chooses level recheck by itself", r["level"] == "recheck" and [x["status"] for x in r["steps"]] == ["copied", "copied"], r)
+        # a test built outside the session (calibration_build) can be entered with file=
+        m.CALIB_DIR = d / "adopt"
+        (m.CALIB_DIR / "sessions").mkdir(parents=True)
+        cfg9 = d / "adopt.ini"
+        cfg9.write_text(ini.format("Adopt PLA", 0.6))
+        s9 = m.calib_session_start("first_layer", str(cfg9))
+        side = lambda name, **kw: m.Path(str(m.CALIB_DIR / name) + ".json").write_text(json.dumps(
+            {"kind": "first_layer", "filament": "Adopt PLA", "nozzle_mm": 0.6, "layer_height_mm": 0.2, "z_offset": 0.0, "steps": steps, "created": "2026-12-26 09:43", **kw}))
+        side("fl_ok.gcode"); side("fl_other.gcode", filament="Other PLA"); side("fl_04.gcode", nozzle_mm=0.4); side("temp.gcode", kind="temperature")
+        (m.CALIB_DIR / "broken.gcode.json").write_text("{")
+        r = m.calibration_result(tile=3)
+        check("adopt: no test in the session = error that names only the fitting test file", r["ok"] is False and r["error"] == "no test built for first_layer"
+              and [m.Path(x["file"]).name for x in r["test_files"]] == ["fl_ok.gcode"] and "file" in r["hint"] and not m.calib_sessions()[0]["tests"], r)
+        bad = []
+        for name in ("fl_other.gcode", "fl_04.gcode", "temp.gcode", "missing.gcode"):
+            try:
+                m.calibration_result(tile=3, file=str(m.CALIB_DIR / name))
+            except (ValueError, FileNotFoundError) as e:
+                bad.append(str(e))
+        check("adopt: other filament, other nozzle, other kind of test and a missing file refused, nothing stored", len(bad) == 4 and "Other PLA" in bad[0]
+              and "0.4 mm" in bad[1] and "temperature test" in bad[2] and "no step list" in bad[3] and not m.calib_sessions()[0]["results"], bad)
+        r = m.calibration_result(tile=4, file=str(m.CALIB_DIR / "fl_ok.gcode") + ".json")
+        s9 = m.calib_sessions()[0]
+        check("adopt: fitting file taken into the session and read, marked as taken over", r["ok"] and r["stored"] and r["step"] == "first_layer" and "taken_over" in r
+              and s9["results"]["first_layer"]["values"] == {"z_offset": "-0.01"} and s9["results"]["first_layer"]["adopted"] is True
+              and m.Path(s9["results"]["first_layer"]["test"]).name == "fl_ok.gcode" and s9["history"][-1]["test"] == "fl_ok.gcode", (r, s9["results"]))
+        r = m.calibration_result(tile=3, test="first_layer")
+        check("adopt: a later reading of the same test needs no file again", r["ok"] and r["stored"] and m.calib_sessions()[0]["results"]["first_layer"]["values"] == {}, r)
+    finally:
+        m.CALIB_DIR, m.calibration_build, m.CALIB_KIND, m.patuner_call, m.PATUNER_URL = old
 
 
 def offline_calib_finish():

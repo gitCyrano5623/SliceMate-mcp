@@ -2,7 +2,7 @@
   "manifest_version": "0.4",
   "name": "slicemate-mcp",
   "display_name": "SliceMate for PrusaSlicer",
-  "version": "2.6.4",
+  "version": "2.6.5",
   "description": "Read and change settings live in the project open in PrusaSlicer (unofficial, Windows only)",
   "long_description": "SliceMate lets Claude read and change settings live in the project currently open in PrusaSlicer 2.9.8 on Windows 11. PrusaSlicer must be set to English. It can show where a setting is, guide you through a filament calibration, compare variants, explain settings, check G-code for risks, and save and restore snapshots of all settings.\n\nPrinter control is optional and off by default. Your files are kept in the folder `SliceMate` in your user folder.\n\nUnofficial community project, not affiliated with Prusa Research or Anthropic. Do not use it together with a manual SliceMate setup.",
   "author": {
@@ -303,7 +303,7 @@
     },
     {
       "name": "calibration_build",
-      "description": "Ready-to-print calibration G-code: max flow, temperature, pressure advance, flow, retraction, shrinkage, ironing"
+      "description": "Ready-to-print calibration G-code: max flow, temperature, pressure advance, flow, retraction, shrinkage, first layer, ironing"
     },
     {
       "name": "calibration_read",
@@ -320,6 +320,14 @@
     {
       "name": "calibration_finish",
       "description": "Results before / after and, after the OK, a new filament preset checked with a sliced control print"
+    },
+    {
+      "name": "calibration_report",
+      "description": "One-page Markdown report of a filament calibration: before / after, every test, all readings"
+    },
+    {
+      "name": "patuner_results",
+      "description": "Pressure advance and max flow from a PrusaPATuner running on this PC (read only); after the OK into the calibration session"
     },
     {
       "name": "series_plan",

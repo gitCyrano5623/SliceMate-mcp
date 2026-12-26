@@ -11,7 +11,7 @@
 # Copyright (C) 2026 gitCyrano5623
 """
 SYNOPSIS
-    SliceMate-mcp v2.6.4 (formerly PrusaSlicer Live MCP): a slicing assistant for PrusaSlicer, unofficial
+    SliceMate-mcp v2.6.5 (formerly PrusaSlicer Live MCP): a slicing assistant for PrusaSlicer, unofficial
     Reads and writes settings of the project currently open in PrusaSlicer 2.9.x
     (Windows), live, via Win32 messages. No mouse, no keyboard focus, no files.
 
@@ -372,6 +372,11 @@ from pathlib import Path
 # Every value the user may want to change sits in this block. Decimal POINT in the code
 # (0.339, not 0,339); arguments given to the tools or the CLI may use a decimal comma.
 
+# ---------------- PrusaPATuner (patuner_results) ----------------
+# Address of a PrusaPATuner (CNC Kitchen) that runs on THIS PC. SliceMate only reads there: it lists the
+# saved runs and lets PATuner analyse them again. It never starts a measurement.
+PATUNER_URL = "http://127.0.0.1:8765"
+
 # ---------------- cost per print (print_cost, compare_variants) ----------------
 # Electricity price per kWh incl. VAT, in the currency of the filament profiles (EUR).
 # User setting 2026-11-29: 33.9 ct / kWh. Used whenever a call gives no price.
@@ -455,7 +460,7 @@ CALIB_MARGIN = 0.12
 # folder (used by the MCPB bundle: an update replaces the program folder, never the data folder); only
 # the manual always stays next to the script. Output folders are created on first use. The
 # Slicer class refers to the *_DIR / *_FILE names below as class attributes (tests redirect them).
-VERSION = "2.6.4"
+VERSION = "2.6.5"
 MANUAL_VERSION = "2.9.8"  # PrusaSlicer version the bundled manual was generated from
 APP_DIR = Path(__file__).parent
 DATA_DIR = Path(os.environ["SLICEMATE_DATA"].strip()).expanduser() if os.environ.get("SLICEMATE_DATA", "").strip() else APP_DIR
@@ -1031,7 +1036,11 @@ CALIB_READ = {
                  "4 Y short (block, along the Y arm), 5 Z tall post, 6 Z post at the end of the X arm, 7 Z post at the end of the Y arm, 8 width of the "
                  "post on the X arm (across it), 9 width of the post on the Y arm (across it). Without the tall post leave out 5 to 7.",
     "ironing": "Count the notches in the front edge (tile 1 = one notch, front view). Look for the smoothest tile without ridges, "
-               "scratches or smeared edges."}
+               "scratches or smeared edges.",
+    "first_layer": "One layer only. Leave it on the bed and count the notches in the front edge (tile 1 = one notch). Look at the surface with "
+                   "light from the side. Too little = single lines with gaps between them, they come off easily. Too much = rough, with ridges, "
+                   "thin see-through spots or scratches from the nozzle. Best = closed and smooth, the lines just touch. If two look the same, "
+                   "take the one with less material. The nozzle height is the same for all tiles, only the amount differs."}
 # Calibration session: tests per level, in this order (each one needs the results before it).
 CALIB_LEVELS = {
     "quick": ("temperature", "pressure_advance"),
@@ -1039,8 +1048,11 @@ CALIB_LEVELS = {
     "thorough": ("temperature", "max_flow", "pressure_advance", "pressure_advance_fine", "flow", "flow_fine", "ironing"),
     # One test only, everything else stays as it is.
     "temperature": ("temperature",), "max_flow": ("max_flow",), "pressure_advance": ("pressure_advance",), "flow": ("flow",),
-    "ironing": ("ironing",), "retraction": ("retraction",), "shrinkage": ("shrinkage",),
-    "complete": ("temperature", "max_flow", "pressure_advance", "pressure_advance_fine", "flow", "flow_fine", "ironing", "retraction", "shrinkage")}
+    "ironing": ("ironing",), "retraction": ("retraction",), "shrinkage": ("shrinkage",), "first_layer": ("first_layer",),
+    # Same filament in another colour: only what a colour changes is tested again, the rest is taken over (like = ...).
+    "recheck": ("temperature", "flow"),
+    "complete": ("temperature", "max_flow", "pressure_advance", "pressure_advance_fine", "flow", "flow_fine", "ironing", "retraction", "shrinkage",
+                 "first_layer")}
 CALIB_ORDER = CALIB_LEVELS["complete"]  # every test, in the order they depend on each other
 # Results that belong into the filament preset (pressure advance goes into its start G-code).
 CALIB_VALUES = ("temperature", "filament_max_volumetric_speed", "extrusion_multiplier", "filament_retract_length",
@@ -1057,7 +1069,9 @@ PROBLEM_TESTS = {
     "bulging_corners": (("pressure_advance", "matches the pressure in the nozzle to the speed"), ("flow", "too much filament shows at corners first")),
     "top_surface_gaps": (("flow", "too little filament leaves gaps between the lines"), ("ironing", "for the finish, when the surface is closed")),
     "weak_layers": (("temperature", "break the posts of the tower: which step holds best?"), ("max_flow", "too fast for the nozzle = cold, weak layers")),
-    "wrong_dimensions": (("flow", "do this first: walls too thick or too thin"), ("shrinkage", "true shrinkage in X, Y and Z"))}
+    "wrong_dimensions": (("flow", "do this first: walls too thick or too thin"), ("shrinkage", "true shrinkage in X, Y and Z")),
+    "poor_adhesion": (("first_layer", "shows whether the first layer is pressed on enough"),),
+    "elephant_foot": (("first_layer", "a first layer that is pressed on too much widens the foot"),)}
 # Pressure advance test: (nozzle up to mm, end, step), start 0; about twice Prusa's PLA values for that nozzle.
 CALIB_PA_RANGE = ((0.25, 0.18, 0.015), (0.3, 0.12, 0.01), (0.4, 0.06, 0.005), (0.6, 0.039, 0.003), (9.9, 0.026, 0.002))
 CALIB_WHY = {
@@ -1069,7 +1083,8 @@ CALIB_WHY = {
     "flow_fine": "the same tiles in steps of 0.5 %",
     "ironing": "smoothest top surface (a print setting, not part of the filament preset)",
     "retraction": "no hairs between separate parts, with as little retraction as possible",
-    "shrinkage": "true dimensions of large parts (needs a caliper, about 2 h with the tall post)"}
+    "shrinkage": "true dimensions of large parts (needs a caliper, about 2 h with the tall post)",
+    "first_layer": "is the first layer pressed on right? (one layer, a few minutes; a printer setting, not part of the filament preset)"}
 # Which test measures a step of the guided calibration (default: the one with the same name). Lines on the bed
 # instead of the tower: on the tower heat rounded the corners from 9 mm on (first real print, 2026-12-24).
 CALIB_KIND = {"pressure_advance": "pressure_lines", "pressure_advance_fine": "pressure_lines", "flow": "flow_tiles", "flow_fine": "flow_tiles"}
@@ -1083,6 +1098,13 @@ CALIB_DIGITS = {
     "7": (((0, 1), (1, 1), (1, 0)),), "8": (((0, .5), (0, 0), (1, 0), (1, 1), (0, 1), (0, .5), (1, .5)),),
     "9": (((1, .5), (0, .5), (0, 1), (1, 1), (1, 0), (0, 0)),)}
 CALIB_PA_MARK = "; SliceMate calibration"  # ends the line filament_preset_create adds to the start G-code
+# Names of the calibrated values in the report (calibration_report).
+CALIB_NAMES = {"temperature": "Nozzle temperature (deg C)", "filament_max_volumetric_speed": "Max volumetric flow (mm3/s)",
+               "pressure_advance": "Pressure advance (s)", "extrusion_multiplier": "Extrusion multiplier",
+               "filament_retract_length": "Retraction length (mm)", "filament_shrinkage_compensation_xy": "Shrinkage compensation XY (%)",
+               "filament_shrinkage_compensation_z": "Shrinkage compensation Z (%)"}
+# The only paths patuner_call may ask PATuner for: its settings, the lists of saved runs and their analysis.
+PATUNER_PATHS = re.compile(r"/api/(config|runs|flow/runs|runs/run_\d+\.npz/analyse|flow/runs/flow_\d+\.npz/analyse)")
 PRINTABLES_API = "https://api.printables.com/graphql/"
 PRINTABLES_MEDIA = "https://media.printables.com/"
 PRINTABLES_WEB = "https://www.printables.com/model/"
@@ -9923,18 +9945,25 @@ def rewrite_steps(src, dest, bands, kind, fil_area):
             out.write(f"M572 {own_pa} ; SliceMate: value from before the test\n")
 
 
-def scale_tiles(src, dest, boxes, factors):
+def scale_tiles(src, dest, boxes, factors, first_layer=False):
     """Copy a sliced G-code with the extruded amount inside each box (x0, y0, x1, y1) times its factor, from the
-    second layer on (the first one must stick the same everywhere). Speeds, paths and retractions stay."""
+    second layer on (the first one must stick the same everywhere); first_layer=True: only in the first layer
+    (first layer test). Speeds, paths, heights and retractions stay."""
     lines = Path(src).read_text(encoding="utf-8", errors="replace").split("\n")
     for m in gcode_moves(lines):
-        if m.layer < 2 or m.de <= 0 or not (m.dx or m.dy):
+        if (m.layer != 1 if first_layer else m.layer < 2) or m.de <= 0 or not (m.dx or m.dy):
             continue
         i = next((k for k, b in enumerate(boxes) if b[0] <= m.x <= b[2] and b[1] <= m.y <= b[3]), None)
         if i is not None:
             code, c, note = lines[m.line - 1].partition(";")
             lines[m.line - 1] = re.sub(r"E(\d*\.?\d+)", lambda q: f"E{float(q.group(1)) * factors[i]:.5f}", code) + c + note
     Path(dest).write_text("\n".join(lines), encoding="utf-8", newline="\n")
+
+
+def first_layer_offset(percent, layer_h):
+    """Change of the Z offset (mm) that presses a first layer of layer_h on as much as percent more filament
+    does: the same amount in a lower gap. More filament = nozzle closer = negative."""
+    return round(layer_h * (1 / (1 + percent / 100) - 1), 3)
 
 
 def measure_tiles(path, boxes):
@@ -10005,12 +10034,13 @@ def calibration_build(kind, start=None, end=None, step=None, temperature=None, c
     temperature (deg C, default hot to cold around the config's value), pressure_advance (M572 S in s,
     default range by nozzle, 0-0.06 for 0.4 mm; pressure_lines = numbered lines on the bed, pressure_advance =
     tower), flow_tiles (numbered solid tiles with -6 to +6 % filament), retraction (two posts, mm rise per section),
-    shrinkage (L to measure with a caliper; end = arm length, default 140 mm, start = tall post, default 120 mm, 0 = without) or
+    shrinkage (L to measure with a caliper; end = arm length, default 140 mm, start = tall post, default 120 mm, 0 = without),
+    first_layer (one-layer tiles with -10 to +10 % filament; the nozzle height is never changed) or
     ironing (tiles: speeds x flows). Returns file, steps with heights and how to read the print.
     found = results of earlier tests that this one is printed with (see calib_found)."""
-    kind = {"flow": "max_flow", "temp": "temperature", "pa": "pressure_lines", "lines": "pressure_lines", "pressure_tower": "pressure_advance", "tiles": "flow_tiles", "stringing": "retraction"}.get(str(kind).lower(), str(kind).lower())
-    if kind not in ("max_flow", "temperature", "pressure_lines", "pressure_advance", "flow_tiles", "retraction", "shrinkage", "ironing"):
-        raise ValueError("kind must be max_flow, temperature, pressure_lines, pressure_advance (tower), flow_tiles, retraction, shrinkage or ironing")
+    kind = {"flow": "max_flow", "temp": "temperature", "pa": "pressure_lines", "lines": "pressure_lines", "pressure_tower": "pressure_advance", "tiles": "flow_tiles", "stringing": "retraction", "first": "first_layer", "firstlayer": "first_layer"}.get(str(kind).lower(), str(kind).lower())
+    if kind not in ("max_flow", "temperature", "pressure_lines", "pressure_advance", "flow_tiles", "retraction", "shrinkage", "ironing", "first_layer"):
+        raise ValueError("kind must be max_flow, temperature, pressure_lines, pressure_advance (tower), flow_tiles, retraction, shrinkage, first_layer or ironing")
     base = Path(config) if config and Path(config).exists() else \
         (PROFILE_DIR / f"{_safe_name(config)}.ini" if config else latest_gcode())
     cfg, _ = read_config_file(base)
@@ -10145,6 +10175,19 @@ def calibration_build(kind, start=None, end=None, step=None, temperature=None, c
         objects = [("shrinkage_part", mesh)]
         over = {**common, "brim_width": "10", "temperature": f"{temp:g}", "filament_shrinkage_compensation_xy": "0%",
                 "filament_shrinkage_compensation_z": "0%", "xy_size_compensation": "0"}
+    elif kind == "first_layer":
+        vals = _steps(-10 if start is None else start, 10 if end is None else end, 5 if step is None else step, "first_layer")
+        if vals[0] > vals[-1] or vals[0] < -20 or vals[-1] > 20 or not 3 <= len(vals) <= 9:
+            raise ValueError("first_layer: change of the filament amount in %, rising, within -20 to 20, 3 to 9 tiles")
+        if first("use_relative_e_distances", 1) != 1:
+            raise ValueError("first_layer needs relative E distances (Printer Settings > General)")
+        lh = first("first_layer_height", 0.2)
+        if not 0.1 <= lh <= 0.75 * plan["nozzle_mm"]:
+            raise ValueError("first_layer needs a first layer height in mm (not in %), between 0.1 mm and 75 % of the nozzle")
+        plan.update(layer_height_mm=lh, z_offset=first("z_offset", 0))
+        # One layer, printed exactly as the user's first layer: height, width, speed and temperature stay.
+        objects = [(f"tile_{i}", ironing_tile(i, lh)) for i in range(1, len(vals) + 1)]
+        over = {**common, "brim_width": "0", "bottom_solid_layers": "1", "top_solid_layers": "1"}
     elif kind == "ironing":
         sp = [to_float(v, "speeds") for v in (speeds or (30, 60, 90))]
         fl = [to_float(v, "flows") for v in (flows or (10, 15, 20))]
@@ -10176,7 +10219,7 @@ def calibration_build(kind, start=None, end=None, step=None, temperature=None, c
             x0, y0 = min(p[0] for t in ts for p in t), min(p[1] for t in ts for p in t)
             placed.append((nm, [tuple((p[0] - x0, p[1] - y0, p[2]) for p in t) for t in ts]))
         sizes = [(max(p[0] for t in ts for p in t), max(p[1] for t in ts for p in t)) for _, ts in placed]
-        if kind in ("ironing", "flow_tiles"):  # keep the reading order: rows = flow, columns = speed
+        if kind in ("ironing", "flow_tiles", "first_layer"):  # keep the reading order: rows = flow, columns = speed
             bed, cols, pitch = bed_rect(full), len(sp) if kind == "ironing" else min(4, len(placed)), 32.0
             rows = -(-len(placed) // cols)
             ox = (bed[0] + bed[2] - (cols * pitch - 6)) / 2
@@ -10222,6 +10265,13 @@ def calibration_build(kind, start=None, end=None, step=None, temperature=None, c
                 got = (b[1] / a[1] - 1) * 100 if a[1] else None
                 steps.append({"tile": i + 1, "value": v, "extrusion_multiplier": round(plan["extrusion_multiplier"] * (1 + v / 100), 4),
                               "measured": None if got is None else round(got, 2), "ok": got is not None and abs(got - v) < 0.1 and abs(a[0] - b[0]) < 1e-6})
+        elif kind == "first_layer":
+            boxes = [(x - 1, y - 1, x + w + 1, y + d + 1) for (x, y), (w, d) in zip(pos, sizes)]
+            scale_tiles(raw, dest, boxes, [1 + v / 100 for v in vals], first_layer=True)
+            for i, (v, a, b) in enumerate(zip(vals, measure_tiles(raw, boxes), measure_tiles(dest, boxes))):
+                got = (b[0] / a[0] - 1) * 100 if a[0] else None
+                steps.append({"tile": i + 1, "value": v, "z_offset_change": first_layer_offset(v, lh), "measured": None if got is None else round(got, 2),
+                              "ok": got is not None and abs(got - v) < 0.1 and abs(a[1] - b[1]) < 1e-6})
         elif kind == "pressure_lines":
             wall = [m for m in gcode_moves(raw.read_text(encoding="utf-8", errors="replace").split("\n")) if m.layer == 1 and _printing(m)
                     and "erimeter" in m.feature and m.length > 20]
@@ -10288,6 +10338,8 @@ def calibration_build(kind, start=None, end=None, step=None, temperature=None, c
         out["estimates_note"] = "without the lines, they add about a minute"
     if kind == "retraction":
         out["note"] += ". Print this file as it is: slicing the model again would remove the different lengths"
+    if kind == "first_layer":
+        out["note"] += ". One layer, a few minutes. Print this file as it is; the nozzle height is the same for all tiles"
     if kind == "max_flow":
         out["note"] += ". The risk report / preflight will flag the flow: that is the purpose of this test"
         out["estimates_note"] = "time from before the speed steps: the real print is faster"
@@ -10301,7 +10353,7 @@ def calibration_build(kind, start=None, end=None, step=None, temperature=None, c
 def calibration_read(file=None, z=None, tile=None, values=None):
     """Turn the look of a printed test into a setting: max_flow: z = height (mm) where the wall starts to
     look bad (None = all good); temperature, pressure_advance: z = height of the best step; pressure_lines: tile = number of the best
-    line; ironing: tile = best tile; retraction: tile = lowest section without hairs, 0 = all alike; shrinkage: values = caliper readings."""
+    line; ironing, first_layer: tile = best tile; retraction: tile = lowest section without hairs, 0 = all alike; shrinkage: values = caliper readings."""
     if file:
         p = Path(file)
         p = p if p.suffix == ".json" else Path(str(p) + ".json")
@@ -10320,6 +10372,22 @@ def calibration_read(file=None, z=None, tile=None, values=None):
         if s is None:
             raise ValueError(f"tile must be 1-{len(steps)} (number of notches in the front edge)")
         return {**res, "settings": {"ironing": "on", "ironing_speed": f"{s['ironing_speed']:g}", "ironing_flowrate": f"{s['ironing_flowrate']:g}"}}
+    if kind == "first_layer":
+        s = next((s for s in steps if tile is not None and s["tile"] == int(tile)), None)
+        if s is None:
+            raise ValueError(f"tile must be 1-{len(steps)} (number of notches in the front edge)")
+        now = float(t.get("z_offset") or 0)
+        if s["value"] == 0:
+            return {**res, "best": s, "settings": {}, "note": "the first layer is right as it is: nothing to change"}
+        new = round(now + s["z_offset_change"], 3)
+        res.update(best=s, settings={"z_offset": f"{new:g}"}, z_offset_before=now,
+                   note=f"the best tile has {s['value']:+g} % filament. The same effect for every print: Printer Settings > General > Z offset = {new:g} mm "
+                        f"(now {now:g}). It is a printer setting, not part of the filament preset: apply it only after the user's OK and check with a new test. "
+                        "A lower value brings the nozzle closer to the bed")
+        if s in (steps[0], steps[-1]):
+            res["note"] = ("best at the end of the range: the first layer is clearly off. Check first that nozzle and sheet are clean and the sheet "
+                           "fits the preset; then repeat the test. ") + res["note"]
+        return res
     if kind == "flow_tiles":
         s = next((s for s in steps if tile is not None and s["tile"] == int(tile)), None)
         if s is None:
@@ -10474,9 +10542,11 @@ def active_pressure_advance(path, cfg):
     return val
 
 
-def calib_session_start(level="standard", config=None, filament=None, restart=False):
+def calib_session_start(level="standard", config=None, filament=None, restart=False, like=None):
     """Session for the filament and nozzle of config (default: newest export): the existing one is
-    continued (level None = as it was), else a new one. restart=True starts again, the old file is kept."""
+    continued (level None = as it was), else a new one. restart=True starts again, the old file is kept.
+    like = another filament's session (same nozzle): its results are taken over; those of this level's steps
+    count as 'copied' until their own test is read (same filament in another colour)."""
     if level is not None and level not in CALIB_LEVELS:
         raise ValueError(f"level must be {', '.join(CALIB_LEVELS)}")
     base = Path(config) if config else latest_gcode()
@@ -10488,6 +10558,16 @@ def calib_session_start(level="standard", config=None, filament=None, restart=Fa
     nozzle, hf = to_float(one("nozzle_diameter") or 0.4, "nozzle_diameter"), {"1": True, "0": False}.get(one("nozzle_high_flow"))
     p = calib_session_file(name, nozzle, hf)
     old = next((s for s in calib_sessions() if calib_session_file(s["filament"], s["nozzle_mm"], s["high_flow"]) == p), None)
+    ref = None
+    if like:
+        ref = calib_pick(like)
+        if calib_session_file(ref["filament"], ref["nozzle_mm"], ref["high_flow"]) == p:
+            raise ValueError("like must name the calibration of ANOTHER filament")
+        if abs(ref["nozzle_mm"] - nozzle) > 1e-6 or bool(ref["high_flow"]) != bool(hf):
+            raise ValueError(f"'{ref['filament']}' was calibrated with a {ref['nozzle_mm']:g} mm{' high flow' if ref['high_flow'] else ''} nozzle, "
+                             f"this filament is sliced for {nozzle:g} mm{' high flow' if hf else ''}: results cannot be taken over")
+        if old and not restart and old.get("like") != ref["filament"]:
+            raise ValueError(f"a calibration of '{name}' exists already: action='restart' with like starts it again from '{ref['filament']}'")
     if old and not restart:
         if level and old["level"] != level:
             old["level"] = level
@@ -10502,6 +10582,14 @@ def calib_session_start(level="standard", config=None, filament=None, restart=Fa
          "created": time.strftime("%Y-%m-%d %H:%M"), "before": {"temperature": one("temperature"),
          "filament_max_volumetric_speed": one("filament_max_volumetric_speed"), "extrusion_multiplier": one("extrusion_multiplier"), "pressure_advance": active_pressure_advance(base, cfg)},
          "tests": {}, "results": {}, "history": []}
+    if ref:
+        s["like"] = ref["filament"]
+        for st, r_ in ref["results"].items():
+            if r_.get("status") == "done" and r_.get("values"):
+                s["results"][st] = {"status": "copied" if st in CALIB_LEVELS[s["level"]] else "done", "values": dict(r_["values"]),
+                                    "copied_from": ref["filament"], "date": r_.get("date")}
+            elif r_.get("status") == "skipped":
+                s["results"][st] = {"status": "skipped", "values": {}, "reason": r_.get("reason", ""), "copied_from": ref["filament"]}
     calib_session_store(s)
     return s
 
@@ -10521,15 +10609,27 @@ def calib_next(s):
 
 
 def calib_found(s, before=None):
-    """Results that a test is printed with: all valid ones, or only those of the steps before one."""
+    """Results that a test is printed with: all valid ones, or only those of the steps before one. 'copied' ones
+    (taken over from another filament, own test still open) count until their own test replaces them."""
     out = {}
     for st in CALIB_ORDER:
         if st == before:
             break
         r_ = s["results"].get(st)
-        if r_ and r_["status"] == "done":
+        if r_ and r_["status"] in ("done", "copied"):
             out.update(r_["values"])
     return out
+
+
+def calib_store_external(s, step, values, source, **detail):
+    """Take over a result that was not read from a SliceMate test print (PATuner). Later results become
+    outdated when the value has changed; returns the outdated steps."""
+    old = s["results"].get(step)
+    changed = calib_outdate(s, step) if not old or old.get("values") != values else []
+    s["results"][step] = {"status": "done", "values": values, "source": source, "date": time.strftime("%Y-%m-%d %H:%M"), **detail}
+    s["tests"].pop(step, None)
+    s["history"].append({"step": step, "source": source, "values": values, "date": s["results"][step]["date"], **detail})
+    return changed
 
 
 def calib_outdate(s, step):
@@ -10561,20 +10661,76 @@ def calib_session_build(s, test=None, **options):
         options.update((s["tests"].get(test) or {}).get("next_test") or {})
         if test == "pressure_advance_fine" and "start" not in options:
             options.update(s["results"]["pressure_advance"].get("next_test") or {})
-    out = calibration_build(CALIB_KIND.get(test, test), config=s["config"], found=calib_found(s, test), **options)
+    found = calib_found(s, test)
+    if s["results"].get(test, {}).get("status") == "copied":  # test around the value of the other filament
+        found.update(s["results"][test]["values"])
+    out = calibration_build(CALIB_KIND.get(test, test), config=s["config"], found=found, **options)
     if out.get("ok"):
         s["tests"][test] = {"file": out["file"], "built": time.strftime("%Y-%m-%d %H:%M")}
         calib_session_store(s)
     return {**out, "step": test}
 
 
-def calib_session_read(s, z=None, tile=None, test=None, values=None):
+def calib_test_kinds(test):
+    """Kinds of test files that can answer a step of the cycle."""
+    return {CALIB_KIND.get(test, test), test[:-5] if test.endswith("_fine") else test}
+
+
+def calib_test_fits(s, test, t):
+    """Why a test file (its step list t) does not fit this step of the session; None when it fits."""
+    if t.get("kind") not in calib_test_kinds(test):
+        return f"is a {t.get('kind')} test, not one for {test}"
+    if t.get("filament") != s["filament"]:
+        return f"was built for {t.get('filament')}, this calibration is for {s['filament']}"
+    if abs(to_float(t.get("nozzle_mm") or 0, "nozzle_mm") - s["nozzle_mm"]) > 1e-6:
+        return f"was built for a {t.get('nozzle_mm')} mm nozzle, this calibration is for {s['nozzle_mm']:g} mm"
+    return None
+
+
+def calib_test_files(s, test):
+    """Test files in calibration/ that fit a step of the session (kind, filament, nozzle), newest first."""
+    out = []
+    for p in sorted(CALIB_DIR.glob("*.gcode.json"), key=lambda f: f.stat().st_mtime, reverse=True):
+        try:
+            t = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(t, dict) and calib_test_fits(s, test, t) is None:
+            out.append({"file": str(p)[:-5], "created": t.get("created")})
+    return out
+
+
+def calib_adopt_test(s, test, file):
+    """Take a test that was built outside the session (calibration_build) into it. Only the same kind of
+    test, filament and nozzle; the file stays as it is (sliced with its own settings)."""
+    p = Path(file)
+    p = Path(str(p)[:-5]) if p.suffix == ".json" else p
+    side = Path(str(p) + ".json")
+    if not side.exists():
+        raise FileNotFoundError(f"no step list for this file: {side.name}")
+    t = json.loads(side.read_text(encoding="utf-8"))
+    why = calib_test_fits(s, test, t)
+    if why:
+        raise ValueError(f"{p.name} {why}")
+    s["tests"][test] = {"file": str(p), "built": t.get("created") or time.strftime("%Y-%m-%d %H:%M"), "adopted": True}
+    return s["tests"][test]
+
+
+def calib_session_read(s, z=None, tile=None, test=None, values=None, file=None):
     """Take over the reading of a printed test (default: the next step's). Later results become outdated
-    when the value has changed."""
+    when the value has changed. file = a test for this step that was built outside the session: it is taken
+    into the session when kind, filament and nozzle fit."""
     test = test or calib_next(s)
     built = s["tests"].get(test)
+    if file and test and Path(str(file)[:-5] if str(file).endswith(".json") else file) != Path((built or {}).get("file") or "."):
+        built = calib_adopt_test(s, test, file)
     if not built:
-        return {"ok": False, "error": f"no test built for {test}" if test else "no test is waiting for a reading"}
+        out = {"ok": False, "error": f"no test built for {test}" if test else "no test is waiting for a reading"}
+        fits = calib_test_files(s, test) if test else []
+        if fits:
+            out["test_files"] = fits[:3]
+            out["hint"] = "a fitting test was built outside this calibration: if it is the one the user printed, call again with file = its path"
+        return out
     readings = values
     r_ = calibration_read(built["file"], z, tile, values)
     if not r_.get("ok"):
@@ -10588,6 +10744,8 @@ def calib_session_read(s, z=None, tile=None, test=None, values=None):
         values["pressure_advance"] = r_["pressure_advance"]
     old = s["results"].get(test)
     rec = {"status": "done", "values": values, "test": built["file"], "date": time.strftime("%Y-%m-%d %H:%M")}
+    if built.get("adopted"):
+        rec["adopted"] = True
     if test == "pressure_advance" and r_.get("next_test"):
         rec["next_test"] = r_["next_test"]
     changed = calib_outdate(s, test) if not old or old.get("values") != values else []
@@ -10599,7 +10757,10 @@ def calib_session_read(s, z=None, tile=None, test=None, values=None):
             del s["results"]["pressure_advance_fine"]
     s["history"].append({"step": test, "z": z, "tile": tile, **({"readings": list(readings)} if readings else {}), "values": values, "test": Path(built["file"]).name, "date": rec["date"]})
     calib_session_store(s)
-    return {**r_, "step": test, "stored": True, "outdated": changed, "next": calib_next(s)}
+    out = {**r_, "step": test, "stored": True, "outdated": changed, "next": calib_next(s)}
+    if built.get("adopted"):
+        out["taken_over"] = "test built outside the calibration: it was sliced with its own settings, not with the results so far"
+    return out
 
 
 def calib_session_skip(s, test=None):
@@ -10674,17 +10835,31 @@ def calib_view(s):
         out["next"], out["why"] = f"calibration_cycle(action='build') makes the {nxt} test", CALIB_WHY[nxt]
     if s.get("preset"):
         out["preset"] = s["preset"]
+    if s.get("like"):
+        level = CALIB_LEVELS[s["level"]]
+        out["like"] = s["like"]
+        out["reused"] = [{"test": st, "status": r_["status"], "result": r_["values"]} for st in CALIB_ORDER
+                         for r_ in [s["results"].get(st)] if r_ and r_.get("copied_from") and r_.get("values") and st not in level]
+        if any(x["status"] == "outdated" for x in out["reused"]):
+            out["reused_note"] = (f"a result differs from '{s['like']}': the outdated values no longer fit this filament. They are not used; "
+                                  "test them with level standard or complete")
+        if any(x["status"] == "copied" for x in out["steps"]):
+            out["copied_note"] = f"'copied' = value of '{s['like']}', used until this filament's own test is read"
     return out
 
 
-def calibration_cycle(action="status", level=None, config=None, filament=None, test=None, start=None, end=None, step=None, base_dir=None):
-    """Guided calibration: status | start (or continue) | restart | build | skip."""
+def calibration_cycle(action="status", level=None, config=None, filament=None, test=None, start=None, end=None, step=None, base_dir=None, like=None):
+    """Guided calibration: status | start (or continue) | restart | build | skip. like = filament of another
+    session whose results are taken over (start / restart; default level then: recheck)."""
     if action == "status" and not calib_sessions():
         return {"ok": True, "sessions": [], "next": "calibration_cycle(action='start')", "levels": CALIB_LEVELS}
     if action in ("start", "restart"):
         # Without a level a running session keeps its own.
-        s = calib_session_start(level or "standard", config, filament, action == "restart") if level or action == "restart" else \
-            calib_session_start(None, config, filament)
+        if like:
+            s = calib_session_start(level or "recheck", config, filament, action == "restart", like)
+        else:
+            s = calib_session_start(level or "standard", config, filament, action == "restart") if level or action == "restart" else \
+                calib_session_start(None, config, filament)
         out = calib_view(s)
         try:
             diff = calib_preset_diff(s, full_filament(s["filament"], Path(base_dir) if base_dir else Path(os.environ.get("APPDATA", "")) / "PrusaSlicer")[0])
@@ -10709,10 +10884,11 @@ def calibration_cycle(action="status", level=None, config=None, filament=None, t
     return {**out, **({"other_sessions": others} if others else {})}
 
 
-def calibration_result(z=None, tile=None, test=None, filament=None, values=None):
-    """Take over what the user saw on the printed test of the running session."""
+def calibration_result(z=None, tile=None, test=None, filament=None, values=None, file=None):
+    """Take over what the user saw on the printed test of the running session. file = a test built outside
+    the session (calibration_build) that the user printed."""
     s = calib_pick(filament)
-    out = calib_session_read(s, z, tile, test, values)
+    out = calib_session_read(s, z, tile, test, values, file)
     out.pop("settings", None)
     return {**out, "session": calib_view(s)} if out.get("ok") else out
 
@@ -10751,7 +10927,8 @@ def calibration_finish(name=None, base=None, confirm=False, filament=None, spool
     found = calib_found(s)
     keys = (*CALIB_VALUES[:3], "pressure_advance", *(k for k in CALIB_VALUES[3:] if k in found))
     values = {k: found[k] for k in keys if k in found}
-    missing = [st for st, state in calib_steps(s) if state not in ("done", "skipped")]
+    missing = [st for st, state in calib_steps(s) if state not in ("done", "skipped", "copied")]
+    copied = [st for st, state in calib_steps(s) if state == "copied"]
     if not values:
         return {"ok": False, "error": "no result yet: nothing to save", "missing": missing}
     num = lambda v: None if v in (None, "") else float(v)
@@ -10766,9 +10943,14 @@ def calibration_finish(name=None, base=None, confirm=False, filament=None, spool
     out = {"filament": s["filament"], "nozzle": calib_view(s)["nozzle"], "results": table}
     if missing:
         out["warning"] = "not finished or outdated, not included: " + ", ".join(missing)
+    if copied:
+        out["copied_note"] = f"taken over from '{s.get('like')}' without an own test: " + ", ".join(copied)
     if "ironing" in found:
         out["print_settings"] = {k: found[k] for k in ("ironing", "ironing_speed", "ironing_flowrate")}
         out["print_settings_note"] = "ironing belongs to the print settings: apply with set_settings if wanted"
+    if "z_offset" in found:
+        out["printer_settings"] = {"z_offset": found["z_offset"]}
+        out["printer_settings_note"] = "from the first layer test; belongs to the printer settings (General > Z offset): apply with set_settings if wanted"
     if spool is not None:
         find_spool(load_spools(), spool)  # a wrong name must not be found out after the preset is written
     base = base or s["filament"]
@@ -10803,6 +10985,164 @@ def calibration_finish(name=None, base=None, confirm=False, filament=None, spool
         calib_session_store(s)
         if spool is not None:
             out["spool"] = spool_save(spool=spool, profile=name)["spool"]
+    return out
+
+
+# =============================================================================================
+# PrusaPATuner results (v2.6.5): pressure advance and max flow measured with the load cell
+# =============================================================================================
+# PATuner (CNC Kitchen) measures both values without a test print and keeps every run as a file. Its web
+# page runs on this PC; SliceMate asks it for the list of runs and lets it analyse the newest ones again.
+# Nothing else is called: no start, no cancel, no settings. The address must be this PC.
+
+
+def patuner_call(path, post=False, timeout=90):
+    """JSON answer of the local PATuner for one of the reading paths (PATUNER_PATHS)."""
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+    if urllib.parse.urlsplit(PATUNER_URL).hostname not in ("127.0.0.1", "localhost", "::1"):
+        raise ValueError("PATUNER_URL must be an address of this PC (127.0.0.1)")
+    if not PATUNER_PATHS.fullmatch(path):
+        raise ValueError(f"not a reading path of PATuner: {path}")
+    req = urllib.request.Request(PATUNER_URL.rstrip("/") + path, data=b"" if post else None, method="POST" if post else "GET")
+    try:
+        # No proxy: the address is this PC.
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=timeout) as r_:
+            return json.loads(r_.read().decode("utf-8"))
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        raise RuntimeError(f"PATuner does not answer at {PATUNER_URL} ({e}). Start PATuner on this PC first; SliceMate only reads its saved runs")
+
+
+def patuner_results(hours=24, filament=None, apply=False, runs=3):
+    """Pressure advance and max flow from the newest PATuner runs (at most runs each, not older than hours).
+    Several runs at the same temperature: pressure advance = their mean, max flow = the lowest one. apply=True
+    stores them in the calibration session (default: the last used one) as results of pressure_advance and max_flow."""
+    hours, now = to_float(hours, "hours"), time.time()
+    if not 0 < hours <= 24 * 30:
+        raise ValueError("hours must be 0-720")
+    conf = patuner_call("/api/config")
+
+    def recent(path, prefix):
+        """Newest saved runs of one kind, newest first."""
+        rs = [r_ for r_ in patuner_call(path).get("runs", []) if re.fullmatch(prefix + r"_\d+\.npz", str(r_.get("filename", "")))
+              and now - float(r_.get("mtime_unix") or 0) <= hours * 3600]
+        return sorted(rs, key=lambda r_: r_["mtime_unix"], reverse=True)[:runs]
+
+    def row(r_, key, value, lo, hi):
+        """One run in plain terms; a value outside lo-hi counts as not found."""
+        ok = isinstance(value, (int, float)) and lo <= value <= hi
+        return {"run": r_["filename"], "time": time.strftime("%Y-%m-%d %H:%M", time.localtime(r_["mtime_unix"])),
+                "temperature": r_.get("nozzle_temp") or None, "label": r_.get("filament_label") or None, key: round(value, 4) if ok else None}
+    pa, flow = [], []
+    for r_ in recent("/api/runs", "run"):
+        a = patuner_call(f"/api/runs/{r_['filename']}/analyse", post=True).get("analysis") or {}
+        pa.append({**row(r_, "pressure_advance", a.get("bd_k_opt"), 0, CALIB_MAX_PA), "range": a.get("bd_k_range")})
+    for r_ in recent("/api/flow/runs", "flow"):
+        a = patuner_call(f"/api/flow/runs/{r_['filename']}/analyse", post=True).get("analysis") or {}
+        flow.append(row(r_, "max_flow", a.get("recommended_max_flow"), 2, CALIB_MAX_FLOW))
+    out = {"ok": True, "source": f"PrusaPATuner at {PATUNER_URL}", "patuner_nozzle_mm": conf.get("nozzle_diameter"), "hours": hours}
+    found = {}
+    for key, rows, unit in (("pressure_advance", pa, "s"), ("max_flow", flow, "mm3/s")):
+        good = [x for x in rows if x[key] is not None]
+        # Only runs at the temperature of the newest one belong together.
+        same = [x for x in good if x["temperature"] is None or good[0]["temperature"] is None or abs(x["temperature"] - good[0]["temperature"]) <= 1]
+        if not same:
+            out[key] = {"value": None, "runs": rows, "note": f"no run with a result in the last {hours:g} h"}
+            continue
+        vs = [x[key] for x in same]
+        value = round(sum(vs) / len(vs), 3) if key == "pressure_advance" else math.floor(min(vs) * 2 + 1e-9) / 2
+        found[key] = (value, same[0]["temperature"])
+        out[key] = {"value": value, "unit": unit, "temperature": same[0]["temperature"], "from_runs": len(same), "runs": rows,
+                    "how": "mean of the runs, rounded to 0.001" if key == "pressure_advance" else
+                           "lowest run, rounded down to 0.5; PATuner's own safety margin is already in it"}
+        if key == "pressure_advance" and max(vs) - min(vs) > 0.006:
+            out[key]["warning"] = f"the runs differ by {max(vs) - min(vs):.3f}: repeat the measurement before using the mean"
+        if len(good) > len(same):
+            out[key]["note"] = "runs at another temperature were left out"
+    if not found:
+        return {**out, "ok": False, "error": f"PATuner has no run with a result in the last {hours:g} h"}
+    if not apply:
+        out["next"] = "show the values to the user; apply=true stores them in the calibration session (after the user's OK)"
+        return out
+    s = calib_pick(filament)
+    noz = conf.get("nozzle_diameter")
+    if isinstance(noz, (int, float)) and abs(noz - s["nozzle_mm"]) > 0.01:
+        return {**out, "ok": False, "error": f"PATuner is set to a {noz:g} mm nozzle, the calibration of '{s['filament']}' is for {s['nozzle_mm']:g} mm: nothing stored"}
+    temp = calib_found(s).get("temperature") or to_float(s["before"].get("temperature") or 0, "temperature")
+    warn = [f"{k.replace('_', ' ')} was measured at {t:g} deg C, the calibration prints at {temp:g}" for k, (_, t) in found.items() if t and temp and abs(t - temp) > 5]
+    outdated, stored = [], {}
+    for key, step, name in (("max_flow", "max_flow", "filament_max_volumetric_speed"), ("pressure_advance", "pressure_advance", "pressure_advance")):
+        if key in found:
+            detail = {"runs": [x["run"] for x in out[key]["runs"] if x[key] is not None], "measured_at": found[key][1]}
+            outdated += calib_store_external(s, step, {name: found[key][0]}, "PATuner", **detail)
+            stored[step] = found[key][0]
+    if "pressure_advance" in stored:
+        s["results"]["pressure_advance_fine"] = {"status": "skipped", "values": {}, "reason": "measured with the load cell (PATuner)"}
+        s["tests"].pop("pressure_advance_fine", None)
+    calib_session_store(s)
+    out.update(stored=stored, outdated=[st for st in dict.fromkeys(outdated) if s["results"].get(st, {}).get("status") == "outdated"], session=calib_view(s))
+    if "temperature" in CALIB_LEVELS[s["level"]] and s["results"].get("temperature", {}).get("status") != "done":
+        out["note"] = "the temperature test of this calibration is still open: a new temperature makes these two values outdated, read PATuner again then"
+    if warn:
+        out["warning"] = "; ".join(warn) + ": pressure advance falls and the flow limit rises with the temperature, measure again at the right one"
+    return out
+
+
+# =============================================================================================
+# Calibration report (v2.6.5): one page per filament
+# =============================================================================================
+
+
+def calibration_report(filament=None, write=True):
+    """The session as a Markdown page: values before / after, every test with status, result and source, all
+    readings. write=True keeps it in calibration/reports/ under a new name (nothing is overwritten)."""
+    s = calib_pick(filament)
+    found, view = calib_found(s), calib_view(s)
+    show = lambda v: "" if v in (None, "") else f"{v:g}" if isinstance(v, (int, float)) else str(v)
+    L = [f"# Filament calibration: {s['filament']}", "", f"Report v1.0.0, written {time.strftime('%Y-%m-%d %H:%M')} by SliceMate-mcp v{VERSION}.", "",
+         "| | |", "|---|---|", f"| Filament preset | {s['filament']} |", f"| Nozzle | {view['nozzle']} |", f"| Level | {s['level']} |",
+         f"| Started | {s['created']} |", f"| Last change | {s.get('updated', '')} |", f"| Progress | {view['progress']} tests |"]
+    if s.get("like"):
+        L.append(f"| Based on | {s['like']} (results taken over) |")
+    if s.get("preset"):
+        L.append(f"| New preset | {s['preset']} |")
+    L += ["", "## Values", "", "| Setting | Before | After |", "|---|---|---|"]
+    for k, nm in CALIB_NAMES.items():
+        if k in found or s["before"].get(k) not in (None, ""):
+            L.append(f"| {nm} | {show(s['before'].get(k))} | {show(found[k]) if k in found else 'unchanged'} |")
+    extra = {k: found[k] for k in ("ironing_speed", "ironing_flowrate", "z_offset") if k in found}
+    if extra:
+        L += ["", "Not part of the filament preset: " + ", ".join(f"{k.replace('_', ' ')} {show(v)}" for k, v in extra.items()) + "."]
+    L += ["", "## Tests", "", "| Test | Status | Result | Source | Date |", "|---|---|---|---|---|"]
+    for st in CALIB_ORDER:
+        r_ = s["results"].get(st)
+        if not r_ and st not in CALIB_LEVELS[s["level"]]:
+            continue
+        state = r_["status"] if r_ else "printing" if st in s["tests"] else "open"
+        vals = ", ".join(f"{k.replace('filament_', '').replace('_', ' ')} {show(v)}" for k, v in (r_ or {}).get("values", {}).items())
+        src = "" if not r_ else f"taken over from {r_['copied_from']}" if r_.get("copied_from") else r_.get("source") or \
+            (Path(r_["test"]).name if r_.get("test") else r_.get("reason", ""))
+        L.append(f"| {st.replace('_', ' ')} | {state} | {vals} | {src} | {(r_ or {}).get('date') or ''} |")
+    if s["history"]:
+        L += ["", "## Readings", "", "| Date | Test | Reading | Result |", "|---|---|---|---|"]
+        for h in s["history"]:
+            read = h.get("source") or ", ".join(x for x in (f"height {h['z']:g} mm" if h.get("z") is not None else "", f"tile / line {h['tile']}" if h.get("tile") is not None else "",
+                                                        "caliper " + " / ".join(show(v) for v in h["readings"]) if h.get("readings") else "") if x)
+            L.append(f"| {h.get('date', '')} | {h['step'].replace('_', ' ')} | {read} | {', '.join(f'{k} {show(v)}' for k, v in h.get('values', {}).items())} |")
+    notes = [f"Not finished or outdated: {', '.join(st.replace('_', ' ') for st, state in calib_steps(s) if state not in ('done', 'skipped'))}."
+             if any(state not in ("done", "skipped") for _, state in calib_steps(s)) else "All tests of this level are done or skipped.",
+             "Valid for this filament, this nozzle and this printer."]
+    L += ["", "## Notes", ""] + [f"- {n}" for n in notes] + [""]
+    text_ = "\n".join(L)
+    out = {"ok": True, "filament": s["filament"], "markdown": text_}
+    if write:
+        folder = CALIB_DIR / "reports"
+        folder.mkdir(parents=True, exist_ok=True)
+        dest = folder / f"{calib_session_file(s['filament'], s['nozzle_mm'], s['high_flow']).stem}_{time.strftime('%Y%m%d_%H%M%S')}.md"
+        with open(dest, "x", encoding="utf-8", newline="\n") as fh:  # 'x': never over an existing report
+            fh.write(text_)
+        out["file"] = str(dest)
     return out
 
 
@@ -11966,7 +12306,8 @@ def build_server():
         with -6 to +6 % filament, for the extrusion multiplier; no scale needed), retraction (two posts with a gap, 7 sections, retraction
         rises in 0.2 mm steps from just below the current value; against hairs), shrinkage (L-shaped part to measure with a caliper in X, Y, Z;
         end = arm length, default 140 mm for a 150 mm caliper; start = tall post, default 120 mm = about 2 h, 0 = X and Y only, about 45 min)
-        or ironing (tiles, speeds x flows in %, max. 9).
+        first_layer (one-layer tiles with -10 to +10 % filament in 5 % steps: is the first layer pressed on right? The nozzle height is
+        never changed by the test) or ironing (tiles, speeds x flows in %, max. 9).
         Refused when the config's nozzle differs from the printer's. The steps are measured in the finished
         file. Nothing is printed or sent. Tell the user which config / filament it is based on. Tell the user how to read
         the print ('read'), then use calibration_read."""
@@ -11979,7 +12320,7 @@ def build_server():
         """Turn a printed calibration test (default: the newest) into settings. max_flow: z = height in mm
         where the wall starts to look bad (omit if all is good) -> recommended limit with safety margin.
         temperature: z = height of the best step. pressure_lines: tile = number printed next to the most even line; pressure_advance: z = height with the
-        sharpest corners; flow_tiles: tile = best tile -> extrusion multiplier. Pressure advance gives an M572 value (belongs into the filament's start G-code) and a finer next_test. ironing: tile = best tile (number of notches).
+        sharpest corners; flow_tiles: tile = best tile -> extrusion multiplier; first_layer: tile = best tile -> nothing to change, or a Z offset for the printer settings. Pressure advance gives an M572 value (belongs into the filament's start G-code) and a finer next_test. ironing: tile = best tile (number of notches).
         retraction: tile = LOWEST section without hairs, counted from the bottom, 0 = all sections alike. shrinkage: values = the caliper
         readings in mm in the order of 'read' (6 or 9; without the tall post 4 or 6) -> shrinkage with range and what to enter. Use only
         what the user saw. Apply with set_settings or keep it with filament_preset_create (after OK)."""
@@ -11989,30 +12330,35 @@ def build_server():
     @graceful
     def calibration_cycle_tool(action: str = "status", level: str | None = None, config: str | None = None, filament: str | None = None,
                                test: str | None = None, start: float | None = None, end: float | None = None,
-                               step: float | None = None) -> dict:
+                               step: float | None = None, like: str | None = None) -> dict:
         """Guided filament calibration, test after test, each one printed with the results so far; one session per
         filament and nozzle, can be continued days later. action: status (where are we, what is next), start (new
         or continue; settings from the newest export or config; level = quick: temperature + pressure advance,
         standard: + max flow + flow, thorough: + finer pressure advance and flow + ironing, complete: + retraction and shrinkage; or one
-        single test by its name: temperature, max_flow, pressure_advance, flow, ironing, retraction, shrinkage), build (next test, or test = its name
+        single test by its name: temperature, max_flow, pressure_advance, flow, ironing, retraction, shrinkage, first_layer; complete also ends with
+        first_layer). Same filament in another colour: start with like = filament of the finished calibration (same nozzle): its results are taken
+        over and only temperature and flow are tested again (level recheck); a different temperature makes the taken-over pressure advance and
+        max flow outdated. build (next test, or test = its name
         to repeat one; start / end / step change its range), skip (leave a test out), restart (from the beginning,
         only when the user wants it). Before start ask which level (not if the user named one test), and tell the user which filament and nozzle it
         is based on; preset_differs = say so before printing. Building prints nothing. Printing is separate: print_preflight and printer_upload, each print
         only after the user's OK. Then explain in simple words how to read the print ('read')."""
-        return calibration_cycle(action, level, config, filament, test, start, end, step)
+        return calibration_cycle(action, level, config, filament, test, start, end, step, like=like)
 
     @mcp.tool(name="calibration_result")
     @graceful
     def calibration_result_tool(z: float | None = None, tile: int | None = None, test: str | None = None,
-                                filament: str | None = None, values: list[float] | None = None) -> dict:
+                                filament: str | None = None, values: list[float] | None = None, file: str | None = None) -> dict:
         """Enter what the user saw on the printed test of the calibration session (default: the test that is
         waiting). temperature: z = height in mm of the best step. pressure_advance: tile = number printed next to the
         most even line (z = height only for a tower). max_flow: z = height where the
-        wall starts to look bad (omit only if the user says all is good). flow, ironing: tile = best tile (notches).
+        wall starts to look bad (omit only if the user says all is good). flow, ironing, first_layer: tile = best tile (notches).
         retraction: tile = lowest section without hairs (0 = all alike). shrinkage: values = caliper readings in the order of 'read'. Only the
         user's own observation, never a guess. stored=false: the best value was at the end of the range, build the
-        test again. outdated = results that no longer fit and need a new test. session.next = what comes next."""
-        return calibration_result(z, tile, test, filament, values)
+        test again. outdated = results that no longer fit and need a new test. session.next = what comes next.
+        file = only for a test that was built with calibration_build outside the session and printed (error
+        'no test built' with test_files): its path; it must be for the same filament and nozzle."""
+        return calibration_result(z, tile, test, filament, values, file)
 
     @mcp.tool(name="calibration_finish")
     @graceful
@@ -12025,6 +12371,26 @@ def build_server():
         G-code (control_print) can be printed as a last test. No existing preset is changed. spool = tracked spool
         (id / name) that gets the preset. PrusaSlicer shows the preset after its next start."""
         return calibration_finish(name, base, confirm, filament, spool)
+
+    @mcp.tool(name="patuner_results")
+    @graceful
+    def patuner_results_tool(hours: float = 24, apply: bool = False, filament: str | None = None) -> dict:
+        """Results of PrusaPATuner (CNC Kitchen's load cell tool, must run on this PC): pressure advance and max
+        flow from its newest saved runs (not older than hours), without a test print. Read only: SliceMate never
+        starts or stops a measurement there. Several runs at one temperature: pressure advance = mean, max flow =
+        the lowest. Without apply only the values: show them, with any warning. apply=true (after the user's OK)
+        stores them in the calibration session (default: the last used one, or filament) as results of
+        pressure_advance and max_flow; later results that no longer fit are listed in outdated. PATuner not
+        running = clear error: ask the user to start it."""
+        return patuner_results(hours, filament, apply)
+
+    @mcp.tool(name="calibration_report")
+    @graceful
+    def calibration_report_tool(filament: str | None = None) -> dict:
+        """One-page report of a filament calibration (default: the last used session) as Markdown: values before /
+        after, every test with status, result and source, all readings. The file is kept in calibration/reports/
+        under a new name; 'markdown' is its text, show it to the user or give the file path."""
+        return calibration_report(filament)
 
     @mcp.tool(name="series_plan")
     @graceful
@@ -12300,10 +12666,14 @@ def cli(args):
                         kv[k] = kv[k].split(",")
                 if args[1] == "cycle":  # calib cycle start level=quick | calib cycle build | calib cycle
                     r = calibration_cycle(args[2] if len(args) > 2 and "=" not in args[2] else "status", **kv)
-                elif args[1] == "result":  # calib result z=31
+                elif args[1] == "result":  # calib result z=31 [file=calibration\\first_layer_x.gcode]
                     r = calibration_result(**kv)
                 elif args[1] == "finish":  # calib finish [name="..."] [--confirm]
                     r = calibration_finish(confirm="--confirm" in args, **kv)
+                elif args[1] == "report":  # calib report [filament=...]
+                    r = calibration_report(**kv)
+                elif args[1] == "patuner":  # calib patuner [hours=24] [filament=...] [--apply]
+                    r = patuner_results(to_float(kv.pop("hours", 24), "hours"), apply="--apply" in sys.argv, **kv)
                 else:
                     r = calibration_read(**kv) if args[1] == "read" else calibration_build(args[1], **kv)
             elif cmd == "series":  # series 14 deadline=15:00 sleep_from=00:30 sleep_to=07:00 done=2 [--after]
