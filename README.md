@@ -132,6 +132,22 @@ Good to know before you install it:
 - It gives Claude **full access to your PC** (PowerShell, files, mouse, keyboard), far more than SliceMate itself. Install it only if you want that, and keep the permission prompts of the Claude app on.
 - It can see the screen, including the Windows notification with SliceMate's one-time print code. With it, the code is a reminder to you, no longer a technical barrier.
 - It sends anonymous usage data by default; `ANONYMIZED_TELEMETRY=false` switches that off.
+### Recommended companion: PrusaPATuner (optional)
+
+For the filament calibration, [PrusaPATuner](https://github.com/CNCKitchen/PrusaPATuner) (AGPL v3, by CNC Kitchen, Stefan Hermann) measures pressure advance and max volumetric flow with the nozzle load cell of the printer, instead of test prints that are judged by eye. It is a separate tool and not part of SliceMate.
+
+Together with SliceMate:
+
+- `patuner_results` takes pressure advance and max flow of the newest runs into the [guided filament calibration](#guided-filament-calibration) after your OK, so these two steps need no test print
+- several max flow runs give their median, with a warning when they differ by more than 15 %
+- experimental: printed through PATuner's Live Map, the `flow_blocks` test can be cross-checked with the nozzle force
+
+Good to know before you install it:
+
+- It needs a Prusa printer with a nozzle load cell. Its README lists the supported printers and the setup (PrusaLink, metrics over the network, Windows firewall).
+- Its author describes it as an experimental research tool, not a finished calibration system.
+- It has to run on the same PC as SliceMate (address `PATUNER_URL` in the script header). SliceMate only reads its saved results and never starts a measurement; every measurement is started by you in PATuner.
+- Tested with a locally adapted copy based on PATuner 0.1.0 and a Prusa CORE One+. Other versions may name their results differently.
 ## Claude app configuration
 
 The Microsoft Store version of the Claude app reads this config file:
