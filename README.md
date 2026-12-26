@@ -112,7 +112,7 @@ By default all these files are next to the script. The environment variable `SLI
 
 ## Requirements
 
-- Windows 11 26H2, 64-bit; PrusaSlicer 2.9.8 (FFF printer), interface language English.
+- Windows 11 26H2, 64-bit; PrusaSlicer 2.9.8, interface language English (Multilingual Support possible - based on demand).
 - Python 3.11 or newer, 64-bit (tested with 3.14). You don't have to install it yourself: uv uses an installed version or downloads a suitable one.
 - [uv](https://docs.astral.sh/uv/) installed (tested with 0.14.0). The dependencies are declared in the script header (PEP 723), and uv installs them on first start:
   - `mcp>=1.2,<2`: mcp 2.x removed `FastMCP`.
