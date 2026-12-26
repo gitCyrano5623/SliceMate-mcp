@@ -11,7 +11,7 @@
 # Copyright (C) 2026 gitCyrano5623
 """
 SYNOPSIS
-    SliceMate-mcp v2.6.5 (formerly PrusaSlicer Live MCP): a slicing assistant for PrusaSlicer, unofficial
+    SliceMate-mcp v2.7.2 (formerly PrusaSlicer Live MCP): a slicing assistant for PrusaSlicer, unofficial
     Reads and writes settings of the project currently open in PrusaSlicer 2.9.x
     (Windows), live, via Win32 messages. No mouse, no keyboard focus, no files.
 
@@ -376,6 +376,8 @@ from pathlib import Path
 # Address of a PrusaPATuner (CNC Kitchen) that runs on THIS PC. SliceMate only reads there: it lists the
 # saved runs and lets PATuner analyse them again. It never starts a measurement.
 PATUNER_URL = "http://127.0.0.1:8765"
+# Max-flow runs of PATuner that differ by more than this share of their median get a warning.
+PATUNER_FLOW_SPREAD = 0.15
 
 # ---------------- cost per print (print_cost, compare_variants) ----------------
 # Electricity price per kWh incl. VAT, in the currency of the filament profiles (EUR).
@@ -460,7 +462,7 @@ CALIB_MARGIN = 0.12
 # folder (used by the MCPB bundle: an update replaces the program folder, never the data folder); only
 # the manual always stays next to the script. Output folders are created on first use. The
 # Slicer class refers to the *_DIR / *_FILE names below as class attributes (tests redirect them).
-VERSION = "2.6.5"
+VERSION = "2.7.2"
 MANUAL_VERSION = "2.9.8"  # PrusaSlicer version the bundled manual was generated from
 APP_DIR = Path(__file__).parent
 DATA_DIR = Path(os.environ["SLICEMATE_DATA"].strip()).expanduser() if os.environ.get("SLICEMATE_DATA", "").strip() else APP_DIR
@@ -1028,6 +1030,13 @@ CALIB_READ = {
     "flow_tiles": "Count the notches in the front edge (tile 1 = one notch). Look at the top surfaces with light from the side and run a "
                   "finger over them. Too little = fine gaps between the lines, too much = rough, with ridges and material pushed up. Best = closed "
                   "and smooth. If several look the same, take the one with the least material that is still closed.",
+    "flow_blocks": "Count the notches in the front edge (block 1 = one notch); they run down the whole side. Leave the rafts on. LOOK first, "
+                   "with light from the side. Too little = the lines stand apart, with fine gaps. Too much = beads or ridges pushed up along the "
+                   "edges, a blob in the corner where the infill starts, notches rounded off, side walls that bulge. Best = closed and even, "
+                   "the single lines still just visible, sharp notches. Feel only after that: a slightly overfilled block can feel the "
+                   "smoothest, almost ironed, because the surplus is smeared flat, so never choose by touch alone. The middle block is a "
+                   "multiplier of 1.0; the last block has the value your filament preset holds now. The steps are coarse on purpose: "
+                   "fine_test of the reading gives the finer row.",
     "retraction": "Leave the hairs on it. Look at the gap between the two posts against a light background. Grooves mark the sections, count from "
                   "the bottom (1 = lowest). Best = the LOWEST section without hairs, not the highest value: too much retraction causes gaps after "
                   "travels and can clog the nozzle. All sections alike = retraction is not the reason (moist filament, too hot): tile = 0.",
@@ -1089,6 +1098,22 @@ CALIB_WHY = {
 # instead of the tower: on the tower heat rounded the corners from 9 mm on (first real print, 2026-12-24).
 CALIB_KIND = {"pressure_advance": "pressure_lines", "pressure_advance_fine": "pressure_lines", "flow": "flow_tiles", "flow_fine": "flow_tiles"}
 CALIB_FLOW_FINE = {"start": -1.5, "end": 1.5, "step": 0.5}  # % around the result of the first flow test
+
+# Flow blocks (kind flow_blocks): thick solid blocks, each on its own raft, printed one after another.
+# height = thickness of a block (mm), raft_layers = layers between bed and block, step = default change of the
+# flow per block (%), margin = added to the head clearance radius between two blocks (mm), edge = distance of a
+# raft to the edge of the bed (mm), max = most blocks in one test, side = edge length of a block (mm).
+CALIB_BLOCK = {"height": 5.0, "raft_layers": 4, "step": 5.0, "margin": 2.0, "edge": 3.0, "max": 9, "side": 26.0}
+CALIB_SUPPORT = ("Support material", "Support material interface")  # features a raft is made of
+# Settings of a filament preset by name, used when the selected presets cannot be read (filament_keys), and
+# the entries of a preset that are no print settings.
+FILAMENT_BY_NAME = ("temperature", "first_layer_temperature", "bed_temperature", "first_layer_bed_temperature", "chamber_temperature",
+                    "chamber_minimal_temperature", "idle_temperature", "extrusion_multiplier", "cooling", "fan_always_on", "min_fan_speed",
+                    "max_fan_speed", "bridge_fan_speed", "disable_fan_first_layers", "full_fan_speed_layer", "fan_below_layer_time",
+                    "slowdown_below_layer_time", "min_print_speed", "start_filament_gcode", "end_filament_gcode", "enable_dynamic_fan_speeds",
+                    "overhang_fan_speed_0", "overhang_fan_speed_1", "overhang_fan_speed_2", "overhang_fan_speed_3")
+FILAMENT_META = ("inherits", "alias", "renamed_from", "filament_settings_id", "compatible_printers", "compatible_printers_condition",
+                 "compatible_prints", "compatible_prints_condition")
 CALIB_LINES = {"slow": 20.0, "fast": 40.0, "pitch": 6.5, "slow_speed": 20, "max_speed": 150, "flow_share": 0.8}  # mm, mm/s
 # Digits next to the lines: polylines in a 1 x 1 box (x to the right, y up).
 CALIB_DIGITS = {
@@ -1145,6 +1170,56 @@ INFILL_100_OK = ("rectilinear", "alignedrectilinear", "monotonic", "monotoniclin
 # Slicer.FEEDBACK_KEYS
 FEEDBACK_KEYS = ("layer_height", "perimeters", "top_solid_layers", "bottom_solid_layers", "fill_density",
                  "fill_pattern", "temperature", "bed_temperature", "support_material", "brim_width")
+
+# Feedback insights (#46): a rating from FEEDBACK_GOOD up counts as good, down to FEEDBACK_POOR as poor;
+# a setting value or an issue is only named when it was seen in at least FEEDBACK_MIN_PRINTS prints.
+FEEDBACK_GOOD = 4
+FEEDBACK_POOR = 2
+FEEDBACK_MIN_PRINTS = 2
+
+# Default settings of the headless tools (#50): True = the presets selected in PrusaSlicer (print, filament,
+# printer from %APPDATA%\PrusaSlicer, merged into SELECTED_FILE); False = the newest export, as before 2.7.1.
+CONFIG_FROM_PRESETS = True
+SELECTED_FILE = PROFILE_DIR / "_selected_presets.ini"
+PRESET_KINDS = ("printer", "filament", "print")
+
+# Stand check (#47): lean angle in degrees (how far a part can tilt before its centre of mass leaves
+# the outline of what touches the bed) below which printability_check reports a high / medium finding.
+STAND_HIGH_DEG = 8.0
+STAND_MEDIUM_DEG = 15.0
+
+# Plate fill (#48): plate_fill never tries more copies than this.
+PLATE_FILL_MAX = 100
+
+# Strength by load (#49): PrusaSlicer values per level, and what each kind of load changes
+# (added to the level's numbers; 'pattern' replaces the infill pattern). MCP guidance, not official values.
+STRENGTH_LEVELS = {"light": {"perimeters": 3, "top_solid_layers": 4, "bottom_solid_layers": 3, "fill_density": 15},
+                   "firm": {"perimeters": 4, "top_solid_layers": 5, "bottom_solid_layers": 4, "fill_density": 25},
+                   "heavy": {"perimeters": 6, "top_solid_layers": 6, "bottom_solid_layers": 5, "fill_density": 40}}
+STRENGTH_LOADS = {
+    "any": {"words": ("any", "all", "mixed", "general", "unknown"), "pattern": "Gyroid", "change": {},
+            "why": "load from changing directions: Gyroid is equally stiff in all directions",
+            "orient": None},
+    "press": {"words": ("press", "pressure", "compression", "weight", "clamp", "stack", "druck"), "pattern": "Cubic",
+              "change": {"top_solid_layers": 1, "bottom_solid_layers": 1, "fill_density": 10},
+              "why": "pressing load goes in through the top and bottom faces and is carried by the infill: thicker faces, denser Cubic infill",
+              "orient": "let the load press onto the layers (from the top), not sideways against thin walls"},
+    "bend": {"words": ("bend", "bending", "lever", "hook", "bracket", "arm", "biegung"), "pattern": "Gyroid",
+             "change": {"perimeters": 1},
+             "why": "in bending the outer skin carries the stress, like the flanges of a beam: one more wall helps more than infill",
+             "orient": "lay the long side flat on the bed, so the layers run along the arm and not across it"},
+    "pull": {"words": ("pull", "tension", "hang", "hanging", "tie", "zug"), "pattern": "Gyroid",
+             "change": {"perimeters": 1},
+             "why": "a pulling load is carried by continuous lines: more walls; infill adds little",
+             "orient": "the pull must run along the layers: across the layers a print holds only a fraction of it"},
+    "twist": {"words": ("twist", "torsion", "torque", "shaft", "knob", "drehung"), "pattern": "Gyroid",
+              "change": {"perimeters": 2},
+              "why": "twisting is carried almost only by the outer shell: two more walls",
+              "orient": "print the axis of rotation upright only for short parts; a long shaft lying down keeps its layers along the axis"},
+    "impact": {"words": ("impact", "shock", "hit", "drop", "knock", "schlag"), "pattern": "Gyroid",
+               "change": {"perimeters": 1},
+               "why": "a knock is spread by tough walls and a pattern without straight break lines: one more wall, Gyroid",
+               "orient": "avoid thin necks across the layers; PETG or ASA take a knock better than PLA"}}
 
 # Slicer.MANIP_LABELS: rows of the Object manipulation panel
 MANIP_LABELS = {"position": "Position", "scale": "Scale factors", "size": "Size"}
@@ -6017,6 +6092,76 @@ def upload_timeout_s(size_bytes):
     return int(min(1200, 60 + 2 * size_bytes / 1024 / UPLOAD_RATE_KBS))
 
 
+def feedback_insights(filament=None, printer=None, rows=None):
+    """What the user's own saved print results (print_feedback_save, ratings 1-5) say (#46). filament /
+    printer = text in the preset name (case ignored; None = all). Returns how many prints, the mean
+    rating, good and poor ones, the weakest of adhesion / strength / surface, issues named in at least
+    FEEDBACK_MIN_PRINTS prints, setting values whose prints were rated clearly better or worse (mean
+    rating per value, at least FEEDBACK_MIN_PRINTS prints each, 1 point apart), the trend (newer half
+    against older half) and a 'warning' when the newest prints went wrong. Plain arithmetic on a few
+    ratings: a hint where to look, not proof. rows = results, newest first (default: the saved ones)."""
+    rows = Slicer.feedback_list(None, 10 ** 6) if rows is None else list(rows)
+
+    def has(r, kind, text):
+        """Preset name of the result contains the text."""
+        return not text or str(text).lower() in str((r.get("presets") or {}).get(kind, "")).lower()
+    sel = [r for r in rows if has(r, "filament", filament) and has(r, "printer", printer) and r.get("rating") is not None]
+    scope = " / ".join(x for x in (filament, printer) if x) or "all prints"
+    if not sel:
+        return {"ok": True, "scope": scope, "prints": 0, "note": "no saved print results for this: rate prints with print_feedback_save"}
+    mean = lambda xs: round(sum(xs) / len(xs), 2)  # noqa: E731
+    rates = [int(r["rating"]) for r in sel]
+    out = {"ok": True, "scope": scope, "prints": len(sel), "mean_rating": mean(rates),
+           "good": sum(1 for x in rates if x >= FEEDBACK_GOOD), "poor": sum(1 for x in rates if x <= FEEDBACK_POOR),
+           "newest": sel[0].get("created"), "oldest": sel[-1].get("created")}
+    areas = {}
+    for k in ("adhesion", "strength", "surface"):
+        vals = [int(r[k]) for r in sel if r.get(k) is not None]
+        if len(vals) >= FEEDBACK_MIN_PRINTS:
+            areas[k] = {"mean": mean(vals), "prints": len(vals)}
+    if areas:
+        out["areas"] = areas
+        weak = min(areas, key=lambda k: areas[k]["mean"])
+        if areas[weak]["mean"] < FEEDBACK_GOOD and (len(areas) == 1 or areas[weak]["mean"] < max(a["mean"] for a in areas.values())):
+            out["weakest"] = weak
+    seen = {}
+    for r in sel:
+        for i in {str(x).strip().lower() for x in r.get("issues") or [] if str(x).strip()}:
+            seen[i] = seen.get(i, 0) + 1
+    out["issues"] = [{"issue": i, "prints": n} for i, n in sorted(seen.items(), key=lambda kv: (-kv[1], kv[0])) if n >= FEEDBACK_MIN_PRINTS]
+    hints = []
+    for k in FEEDBACK_KEYS:
+        groups = {}
+        for r in sel:
+            v = (r.get("settings") or {}).get(k)
+            if v not in (None, ""):
+                groups.setdefault(str(v), []).append(int(r["rating"]))
+        full = {v: (mean(x), len(x)) for v, x in groups.items() if len(x) >= FEEDBACK_MIN_PRINTS}
+        if len(full) >= 2:
+            best, worst = max(full, key=lambda v: full[v][0]), min(full, key=lambda v: full[v][0])
+            if full[best][0] - full[worst][0] >= 1:
+                hints.append({"key": k, "better": {"value": best, "mean_rating": full[best][0], "prints": full[best][1]},
+                              "worse": {"value": worst, "mean_rating": full[worst][0], "prints": full[worst][1]}})
+    out["settings"] = hints
+    if len(sel) >= 4:
+        half = len(sel) // 2
+        new, old = mean(rates[:half]), mean(rates[-half:])
+        out["trend"] = {"newer": new, "older": old, "direction": "better" if new - old >= 0.5 else "worse" if old - new >= 0.5 else "steady"}
+    last = sel[:3]
+    if len(last) >= 2 and all(int(r["rating"]) <= FEEDBACK_POOR for r in last[:2]):
+        out["warning"] = f"the last 2 prints with {scope} were rated {last[0]['rating']} and {last[1]['rating']} of 5"
+    else:
+        rep = {}
+        for r in last:
+            for i in {str(x).strip().lower() for x in r.get("issues") or [] if str(x).strip()}:
+                rep[i] = rep.get(i, 0) + 1
+        twice = sorted(i for i, n in rep.items() if n >= 2)
+        if twice:
+            out["warning"] = f"{', '.join(twice)} in {max(rep[i] for i in twice)} of the last {len(last)} prints with {scope}"
+    out["note"] = "from your own ratings only; with few prints this is a hint where to look, not proof"
+    return out
+
+
 def preflight(file=None, run_risk=True):
     """Checks before a print starts (#35), read only: printer idle; filament set on the printer
     (PrusaLink /api/printer telemetry.material) = the file's filament_type; printer nozzle
@@ -6081,6 +6226,14 @@ def preflight(file=None, run_risk=True):
             add("risk report", "warn", "; ".join(f for f in rc.get("findings", []) if f.startswith("medium"))[:300])
         else:
             add("risk report", "pass", f"no high or medium findings (checked {rc.get('checked')})")
+    # What the user's own ratings say about this filament preset (#46): a note, never a blocker.
+    try:
+        fil = (cfg.get("filament_settings_id") or "").split(";")[0].strip().strip('"')
+        seen = feedback_insights(fil) if fil else {}
+        if seen.get("warning"):
+            add("past prints", "warn", seen["warning"] + " (print_feedback_insights shows more)")
+    except Exception:
+        pass  # unreadable ratings never stand in the way of a print
     # Only when the user tracks a loaded spool; a wrong number there must never stop a print.
     try:
         if cfg and any(x.get("loaded") and not x.get("archived") for x in load_spools()):
@@ -6913,15 +7066,49 @@ def _system_for_variant(names, variant, limit=5):
     return {"system_profiles": rank[:limit], "system_profiles_total": len(rank)}
 
 
-def recommend_profile(purpose, material=None, variant=None, current=None, base=None):
+def strength_settings(level=None, load=None):
+    """Settings for a strong part by level (light / firm / heavy, default firm) and kind of load (any,
+    press, bend, pull, twist, impact; free text is matched) (#49): [(key, value, reason)], notes, level,
+    load. Values from STRENGTH_LEVELS plus what the load changes (STRENGTH_LOADS)."""
+    lv = (level or "firm").strip().lower()
+    if lv not in STRENGTH_LEVELS:
+        raise ValueError(f"level must be {' / '.join(STRENGTH_LEVELS)}")
+    words = (load or "any").strip().lower().replace("-", " ").split()
+    ld = next((k for k, d in STRENGTH_LOADS.items() if k in words or any(w in d["words"] for w in words)), None)
+    if ld is None:
+        raise ValueError(f"load must be {' / '.join(STRENGTH_LOADS)}")
+    d = STRENGTH_LOADS[ld]
+    v = {k: n + d["change"].get(k, 0) for k, n in STRENGTH_LEVELS[lv].items()}
+    more = lambda k: f" (+{d['change'][k]} for this load)" if d["change"].get(k) else ""  # noqa: E731
+    settings = [("perimeters", str(v["perimeters"]), f"walls give the most strength per gram: {lv} = {STRENGTH_LEVELS[lv]['perimeters']}" + more("perimeters")),
+                ("top_solid_layers", str(v["top_solid_layers"]), "the top face carries load too" + more("top_solid_layers")),
+                ("bottom_solid_layers", str(v["bottom_solid_layers"]), "same for the bottom face" + more("bottom_solid_layers")),
+                ("fill_density", f"{v['fill_density']}%", f"{lv} = {STRENGTH_LEVELS[lv]['fill_density']} %" + (f" (+{d['change']['fill_density']} for this load)" if d["change"].get("fill_density") else "")
+                 + "; above about 40 % the strength grows little and the weight a lot"),
+                ("fill_pattern", d["pattern"], d["why"])]
+    notes = [d["why"][0].upper() + d["why"][1:] + "."]
+    if d["orient"]:
+        notes.append("Orientation: " + d["orient"] + ".")
+    if lv == "heavy":
+        notes.append("For real peak loads the material matters more than the settings: PETG, ASA or PC instead of PLA.")
+    return settings, notes, lv, ld
+
+
+def recommend_profile(purpose, material=None, variant=None, current=None, base=None, level=None, load=None):
     """Proposal for a purpose: materials (your installed filament presets of that type first, then
     matching system profiles), the print preset of the right family for your printer variant, and
     key settings with a reason each. current = {key: live value} (optional) marks what already fits.
-    Never applies anything: 'proposed_batch' is for set_settings after the user's OK."""
+    Never applies anything: 'proposed_batch' is for set_settings after the user's OK. level / load (see
+    strength_settings) refine the purpose 'strong'; for other purposes they are named as not used."""
     key = match_purpose(purpose)
     if key is None:
         return {"ok": False, "error": f"unknown purpose '{purpose}'", "known": list(PURPOSES)}
     d = PURPOSES[key]
+    strength = None
+    if (level or load) and key == "strong":
+        st_set, st_notes, lv, ld = strength_settings(level, load)
+        d = {**d, "settings": st_set, "notes": list(d["notes"]) + st_notes}
+        strength = {"level": lv, "load": ld}
     # The printer variant ('COREONE HF0.4') decides which presets fit: print presets end with
     # '@<variant>', filament presets with '@<family>' ('@COREONE') or a nozzle-specific variant.
     variant = variant or current_variant(base)
@@ -6956,6 +7143,10 @@ def recommend_profile(purpose, material=None, variant=None, current=None, base=N
                    "Proposal only: nothing is changed."}
     if material and material.upper() not in [m.upper() for m in d["materials"]] + list(MATERIAL_ALIASES):
         out["warning"] = f"{material} is not among the usual materials for '{key}' ({', '.join(d['materials'])})"
+    if strength:
+        out["strength"] = strength
+    elif level or load:
+        out["ignored"] = "level and load only refine the purpose 'strong'"
     if batch:
         out["proposed_batch"] = batch
         out["next_step"] = ("show the proposal; after the user's OK: select the print preset (select_preset), then "
@@ -6963,9 +7154,9 @@ def recommend_profile(purpose, material=None, variant=None, current=None, base=N
     return out
 
 
-def profile_recommend(purpose, material=None, variant=None, read_live=True):
+def profile_recommend(purpose, material=None, variant=None, read_live=True, level=None, load=None):
     """recommend_profile with the live values of the proposed settings when PrusaSlicer is running
-    (read only, view restored; never starts it)."""
+    (read only, view restored; never starts it). level / load: see strength_settings."""
     key = match_purpose(purpose)
     current, live = None, "not read"
     if read_live and key:
@@ -6974,7 +7165,7 @@ def profile_recommend(purpose, material=None, variant=None, read_live=True):
             live = "read from the open project"
         except NotRunning:
             live = "PrusaSlicer is not running: no current values (it is not started for a recommendation)"
-    r = recommend_profile(purpose, material, variant, current)
+    r = recommend_profile(purpose, material, variant, current, level=level, load=load)
     if r.get("ok"):
         r["live_values"] = live
     return r
@@ -7157,12 +7348,129 @@ def _safe_name(name):
     return re.sub(r"[^\w\-. ]", "_", str(name)).strip() or "profile"
 
 
+def selected_presets(base_dir=None):
+    """{printer, filament, print: name} of the presets selected in PrusaSlicer ([presets] in PrusaSlicer.ini)."""
+    base = Path(base_dir) if base_dir else Path(os.environ.get("APPDATA", "")) / "PrusaSlicer"
+    ini = base / "PrusaSlicer.ini"
+    if not ini.exists():
+        raise FileNotFoundError(f"PrusaSlicer.ini not found in {base}")
+    names, sec = {}, None
+    for ln in ini.read_text(encoding="utf-8", errors="replace").splitlines():
+        if ln.startswith("["):
+            sec = ln.strip()
+        elif sec == "[presets]":
+            k, sep, v = ln.partition("=")
+            if sep and k.strip() in PRESET_KINDS and v.strip():
+                names[k.strip()] = v.strip()
+    missing = [k for k in PRESET_KINDS if k not in names]
+    if missing:
+        raise ValueError(f"no {' / '.join(missing)} preset selected in PrusaSlicer.ini")
+    return names
+
+
+def preset_files(kind, name, base_dir):
+    """Files a preset is read from: the user's <kind>/<name>.ini, else all vendor bundles."""
+    user = Path(base_dir) / kind / f"{name}.ini"
+    return [user] if user.exists() else sorted((Path(base_dir) / "vendor").glob("*.ini"))
+
+
+def full_preset(kind, name, base_dir):
+    """(all settings, 'user' / 'system') of a print / filament / printer preset: a user preset (its .ini
+    holds the full config) or a system preset of the vendor bundles with its parents resolved (_resolve)."""
+    files = preset_files(kind, name, base_dir)
+    if len(files) == 1 and files[0].parent.name == kind:
+        cfg = {}
+        for ln in files[0].read_text(encoding="utf-8", errors="replace").splitlines():
+            k, sep, v = ln.partition(" =")
+            if sep and not ln.startswith("#"):
+                cfg[k.strip()] = v[1:] if v.startswith(" ") else v
+        return cfg, "user"
+    secs = {}
+    for f in files:
+        cur = None
+        with open(f, encoding="utf-8", errors="replace") as fh:
+            for ln in fh:
+                if ln.startswith("["):
+                    hit = re.match(r"\[" + kind + r":(.+)\]\s*$", ln)
+                    cur = secs.setdefault(hit.group(1), {}) if hit and hit.group(1) not in secs else None
+                elif cur is not None and not ln.startswith(("#", ";")):
+                    k, sep, v = ln.rstrip("\r\n").partition("=")
+                    if sep:
+                        cur[k.strip()] = v.strip()
+    if name not in secs or name.startswith("*"):
+        raise ValueError(f"{kind} preset not found in PrusaSlicer's folder: {name}")
+    return _resolve(name, secs, {}), "system"
+
+
+def selected_config(base_dir=None, complete=True):
+    """Path of one .ini (SELECTED_FILE) with the settings of the printer, filament and print preset that are
+    selected in PrusaSlicer, read from its own folder (#50): user presets from <kind>/<name>.ini, system
+    presets from the vendor bundles with their parents. complete=True lets PrusaSlicer's CLI load and save
+    the file once (headless, temporary data folder), which fills in every setting the presets leave at its
+    default. The file is written again only when the selection or one of the preset files changed. Saved
+    presets only: a change that is not saved in the open project is not in it."""
+    import hashlib
+    base = Path(base_dir) if base_dir else Path(os.environ.get("APPDATA", "")) / "PrusaSlicer"
+    names = selected_presets(base)
+    seen = sorted({(str(f), int(f.stat().st_mtime), f.stat().st_size) for kind in PRESET_KINDS for f in preset_files(kind, names[kind], base)})
+    stamp = hashlib.sha1(json.dumps([names, seen, bool(complete)], sort_keys=True).encode()).hexdigest()[:16]
+    mark = f"# presets: {stamp}"
+    if SELECTED_FILE.exists():
+        with open(SELECTED_FILE, encoding="utf-8", errors="replace") as fh:
+            if mark in [fh.readline().strip() for _ in range(3)]:
+                return SELECTED_FILE
+    merged, sources = {}, []
+    for kind in PRESET_KINDS:
+        cfg, src = full_preset(kind, names[kind], base)
+        merged.update({k: v for k, v in cfg.items() if k not in ("inherits", "alias", "renamed_from") and not k.startswith("compatible_")})
+        sources.append(f"{kind} = {names[kind]} ({src})")
+    for kind in PRESET_KINDS:
+        merged[f"{kind}_settings_id"] = names[kind]
+    SELECTED_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = SELECTED_FILE.with_suffix(".tmp")
+    tmp.write_text("\n".join(f"{k} = {merged[k]}" for k in sorted(merged)) + "\n", encoding="utf-8")
+    done = "not completed (presets only)"
+    exe = find_prusaslicer_console() if complete else None
+    if exe:
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            back = Path(td) / "full.ini"
+            try:
+                p = subprocess.run([exe, "--datadir", str(Path(td) / "data"), "--load", str(tmp), "--save", str(back)],
+                                   stdin=subprocess.DEVNULL, capture_output=True, timeout=90,
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                if p.returncode == 0 and back.exists():
+                    merged = {**read_config_file(back)[0], **{f"{kind}_settings_id": names[kind] for kind in PRESET_KINDS}}
+                    done = f"completed by {Path(exe).name}"
+            except (subprocess.TimeoutExpired, OSError, ValueError):
+                pass  # the presets' own values are enough to slice; PrusaSlicer fills in the defaults
+    head = [f"# generated by SliceMate-mcp {VERSION} on {time.strftime('%Y-%m-%d %H:%M:%S')}: presets selected in PrusaSlicer, {done}",
+            mark, "# " + "; ".join(sources)]
+    tmp.write_text("\n".join(head + [f"{k} = {merged[k]}" for k in sorted(merged)]) + "\n", encoding="utf-8")
+    os.replace(tmp, SELECTED_FILE)
+    return SELECTED_FILE
+
+
+def default_config():
+    """Settings the headless tools start from when no config is named: the presets selected in PrusaSlicer
+    (selected_config, CONFIG_FROM_PRESETS). When they cannot be read, the newest export as before 2.7.1;
+    every result names the file it used ('config' / 'base')."""
+    if CONFIG_FROM_PRESETS:
+        try:
+            return selected_config()
+        except Exception:
+            pass  # no PrusaSlicer folder, nothing selected, preset missing: fall back
+    return latest_gcode()
+
+
 def ini_profile(name, base=None, overrides=None, snapshot=None, validate=True, out_dir=None):
-    """Write profiles/<name>.ini: the complete config of base (file path; None = newest export)
+    """Write profiles/<name>.ini: the complete config of base (file path; None = the presets selected
+    in PrusaSlicer, see default_config)
     plus a snapshot's values and then overrides ({key: GUI value}), converted to ini notation.
     validate=True lets PrusaSlicer's own CLI read the file back (headless, temporary data dir).
     Never touches PrusaSlicer's presets or the running window."""
-    src = Path(base) if base else latest_gcode()
+    src = Path(base) if base else default_config()
     cfg, kind = read_config_file(src)
     out = dict(cfg)
     changed, skipped = [], []
@@ -7423,7 +7731,7 @@ def slice_file(model, config=None, overrides=None, copies=1, scale=None, rotate_
     if mp.suffix.lower() not in SLICE_MODELS:
         raise ValueError(f"not a model file ({', '.join(SLICE_MODELS)}): {mp.name}")
     if config is None:
-        base = mp if mp.suffix.lower() == ".3mf" else latest_gcode()
+        base = mp if mp.suffix.lower() == ".3mf" else default_config()
     elif not Path(config).exists() and (PROFILE_DIR / f"{_safe_name(config)}.ini").exists():
         base = PROFILE_DIR / f"{_safe_name(config)}.ini"
     else:
@@ -7652,6 +7960,78 @@ def thin_regions_at(tris, z, nozzle, res=PRINT_RES):
     return out
 
 
+def hull_2d(points):
+    """Convex outline (counter-clockwise) of 2D points; fewer than 3 different points come back as they are."""
+    pts = sorted({(round(x, 3), round(y, 3)) for x, y in points})
+    if len(pts) < 3:
+        return pts
+
+    def half(seq):
+        """One side of the outline (monotone chain)."""
+        out = []
+        for p in seq:
+            while len(out) >= 2 and ((out[-1][0] - out[-2][0]) * (p[1] - out[-2][1])
+                                     - (out[-1][1] - out[-2][1]) * (p[0] - out[-2][0])) <= 0:
+                out.pop()
+            out.append(p)
+        return out
+    lower, upper = half(pts), half(pts[::-1])
+    return lower[:-1] + upper[:-1]
+
+
+def stand_check(tris, bed_eps=0.05):
+    """How safely a closed mesh stands on the bed (#47), from geometry alone: the exact centre of mass
+    (signed tetrahedra), the outline of everything that touches the bed (convex outline of the vertices
+    within bed_eps of the lowest point) and the lean angle: how far the part can tilt before its centre
+    of mass leaves that outline. Below STAND_HIGH_DEG / STAND_MEDIUM_DEG a finding is reported. Bed
+    adhesion and the forces of the nozzle are not part of it. None for an empty or open mesh."""
+    if not tris:
+        return None
+    vol = cx = cy = cz = 0.0
+    for a, b, c in tris:
+        v6 = (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]))
+        vol += v6
+        cx += v6 * (a[0] + b[0] + c[0])
+        cy += v6 * (a[1] + b[1] + c[1])
+        cz += v6 * (a[2] + b[2] + c[2])
+    if abs(vol) < 1e-6:
+        return None
+    cx, cy, cz = cx / (4 * vol), cy / (4 * vol), cz / (4 * vol)
+    zmin = min(p[2] for t in tris for p in t)
+    zmax = max(p[2] for t in tris for p in t)
+    foot = hull_2d([(p[0], p[1]) for t in tris for p in t if p[2] <= zmin + bed_eps])
+    height = cz - zmin
+    out = {"centre_height_mm": round(height, 1), "height_mm": round(zmax - zmin, 1)}
+    if len(foot) < 3:
+        out.update(margin_mm=0.0, lean_deg=0.0, severity="high",
+                   advice="touches the bed only in a point or a line: turn a flat face down, or print with supports and a brim")
+        return out
+    # Smallest distance from the centre of mass (seen from above) to an edge of the contact outline;
+    # negative = the centre lies outside, the part would not stand by itself.
+    margin = None
+    for i, p in enumerate(foot):
+        q = foot[(i + 1) % len(foot)]
+        ln = math.hypot(q[0] - p[0], q[1] - p[1])
+        if ln < 1e-9:
+            continue
+        dist = ((q[0] - p[0]) * (cy - p[1]) - (q[1] - p[1]) * (cx - p[0])) / ln
+        margin = dist if margin is None else min(margin, dist)
+    margin = margin or 0.0
+    lean = math.degrees(math.atan2(margin, max(height, 1e-6))) if margin > 0 else 0.0
+    xs, ys = [p[0] for p in foot], [p[1] for p in foot]
+    out.update(margin_mm=round(margin, 1), lean_deg=round(lean, 1), contact_mm=[round(max(xs) - min(xs), 1), round(max(ys) - min(ys), 1)])
+    if margin <= 0:
+        out.update(severity="high", advice="the centre of mass is outside the contact area: the part would fall over by itself; "
+                                           "turn it, or it needs supports under the overhanging side")
+    elif lean < STAND_HIGH_DEG:
+        out.update(severity="high", advice=f"tall and narrow (it tips at {lean:.0f} degrees): add a brim, print it lying down, or slow down the upper part")
+    elif lean < STAND_MEDIUM_DEG:
+        out.update(severity="medium", advice=f"rather narrow for its height (it tips at {lean:.0f} degrees): a brim makes it safer")
+    else:
+        out["severity"] = None
+    return out
+
+
 def printability_check(objects, nozzle=0.4, step=None):
     """Thin walls and small features of meshes: objects = [{name, triangles}] (world mm). Cuts every
     `step` mm (default: height / 50, at least 0.5 mm, first cut 0.1 mm above the bed); findings of
@@ -7691,11 +8071,15 @@ def printability_check(objects, nozzle=0.4, step=None):
         merged.sort(key=lambda m: (m["severity"] != "high", -m["cuts"] * m["area_mm2"]))
         res_out.append({"index": idx, "name": o.get("name"), "height_mm": round(zmax - zmin, 1), "cuts": len(zs),
                         "step_mm": round(st, 2), "findings": merged[:30], "findings_total": len(merged),
-                        "summary": {s: sum(1 for m in merged if m["severity"] == s) for s in ("high", "medium")}})
+                        "summary": {s: sum(1 for m in merged if m["severity"] == s) for s in ("high", "medium")},
+                        "stand": stand_check(tris)})
     return {"ok": True, "nozzle_mm": nozzle, "objects": res_out, "seconds": round(time.time() - t0, 1),
             "rules": {"high": f"thinner than the nozzle ({nozzle} mm): may be dropped or printed too wide",
                       "medium": f"thinner than 2 x nozzle ({2 * nozzle:g} mm): one line per side or less, weak; "
-                                f"small island: cut area below {4 * (2 * nozzle) ** 2:g} mm2"},
+                                f"small island: cut area below {4 * (2 * nozzle) ** 2:g} mm2",
+                      "stand": f"stand = how far the part can tilt before its centre of mass leaves the area that touches the bed: "
+                               f"below {STAND_HIGH_DEG:g} degrees high, below {STAND_MEDIUM_DEG:g} medium (geometry only, bed adhesion not counted; "
+                               f"not part of 'summary')"},
             "note": "MCP rule of thumb from mesh cuts (not PrusaSlicer's own check); a sharp tip or a thin fin "
                     "shows up as a thin wall. Check the place with gcode_layer_image after slicing."}
 
@@ -7720,7 +8104,7 @@ def printability(file=None, nozzle=None, step=None):
             cfg = {}
         if not cfg.get("nozzle_diameter"):
             try:
-                cfg = gcode_config(latest_gcode())
+                cfg = read_config_file(default_config())[0]
             except Exception:
                 cfg = {}
         nozzle = cfg_num(cfg, "nozzle_diameter", 0.4) or 0.4
@@ -7884,7 +8268,7 @@ def plate_build(models, config=None, overrides=None, spacing=6.0, name=None, exp
             inst += [(len(objects) - 1, size)] * n
             summary.append({"name": nm2, "copies": n, "size_mm": [round(maxs[k] - mins[k], 1) for k in range(3)]})
     base = Path(config) if config and Path(config).exists() else \
-        (PROFILE_DIR / f"{_safe_name(config)}.ini" if config else latest_gcode())
+        (PROFILE_DIR / f"{_safe_name(config)}.ini" if config else default_config())
     tmp = tempfile.mkdtemp(prefix="mcp_plate_")
     prof = ini_profile("plate", str(base), overrides, validate=False, out_dir=tmp)
     _force_ini(prof["file"], SLICE_FORCED)
@@ -7902,6 +8286,9 @@ def plate_build(models, config=None, overrides=None, spacing=6.0, name=None, exp
            "skipped": prof["skipped"], "forced": SLICE_FORCED,
            "note": "open the .3mf in PrusaSlicer yourself (File > Open project) to check or print it; "
                    "the MCP never opens it"}
+    if str(cfg.get("complete_objects", "0")).strip() == "1" and len(inst) > 1:
+        res["warning"] = (f"sequential printing (complete_objects) is on: the parts are only {spacing:g} mm apart and PrusaSlicer's command line "
+                          "does not check whether the print head collides with finished parts. Check the plate in PrusaSlicer before printing")
     if export == "gcode":
         # The changes live in the plate's ini already: hand them over so the slice is verified too.
         res["slice"] = slice_file(dest, prof["file"], None, wait_s=wait_s, dont_arrange=True,
@@ -7911,6 +8298,97 @@ def plate_build(models, config=None, overrides=None, spacing=6.0, name=None, exp
     import shutil
     shutil.rmtree(tmp, ignore_errors=True)
     return res
+
+
+def plate_fill(model, config=None, overrides=None, spacing=6.0, max_copies=None, slice=True, wait_s=600):
+    """How many copies of a model fit on the bed, and what one part costs on a full plate (#48). The count
+    comes from the same row packing plate_build uses (bounding boxes, no rotation), with room for the brim
+    between the copies and for brim and skirt at the bed edge. slice=True then slices one copy and the full
+    plate headless (plate_build, positions kept) and compares time and filament per part; a plate that
+    fails to slice is tried with one copy less (three times). The full plate stays as a project .3mf in
+    slices/. Nothing is opened, nothing is printed. config / overrides as in slice_file."""
+    import shutil
+    import tempfile
+    p = Path(model)
+    if not p.exists():
+        raise FileNotFoundError(f"model not found: {p}")
+    limit = PLATE_FILL_MAX if max_copies is None else int(max_copies)
+    if not 1 <= limit <= PLATE_FILL_MAX:
+        raise ValueError(f"max_copies must be 1-{PLATE_FILL_MAX}")
+    sizes = []
+    for _, tris in load_models(p):
+        if tris:
+            sizes.append(tuple(max(q[k] for t in tris for q in t) - min(q[k] for t in tris for q in t) for k in range(2)))
+    if not sizes:
+        raise ValueError(f"no printable object in {p.name}")
+    base = Path(config) if config and Path(config).exists() else \
+        (PROFILE_DIR / f"{_safe_name(config)}.ini" if config else default_config())
+    tmp = tempfile.mkdtemp(prefix="mcp_fill_")
+    try:
+        prof = ini_profile("fill", str(base), overrides, validate=False, out_dir=tmp)
+        cfg, _ = read_config_file(prof["file"])
+        bed = bed_rect(cfg)
+        brim = cfg_num(cfg, "brim_width", 0) or 0
+        skirt = (cfg_num(cfg, "skirt_distance", 0) or 0) + 2 if (cfg_num(cfg, "skirts", 0) or 0) > 0 else 0
+        gap, edge = max(to_float(spacing, "spacing"), 2 * brim + 1), 2 + brim + skirt
+        sequential = str(cfg.get("complete_objects", "0")).strip() == "1"
+        if sequential:  # one part after the other: the print head needs its clearance around each finished part
+            gap = max(gap, cfg_num(cfg, "extruder_clearance_radius", 0) or 0)
+        count = 0
+        for n in range(1, limit + 1):
+            try:
+                arrange_shelf(sizes * n, bed, gap, edge)
+            except ValueError:
+                break
+            count = n
+        res = {"ok": count > 0, "file": str(p), "copies": count, "parts_per_copy": len(sizes), "bed_mm": bed, "spacing_mm": round(gap, 1),
+               "edge_mm": round(edge, 1), "limit_reached": count == limit, "config": str(base),
+               "note": "count from bounding boxes in rows, without turning the part: turning it or nesting by hand can fit more"}
+        if not count:
+            res["error"] = "not even one copy fits on the bed with this brim and skirt"
+            return res
+        if sequential:
+            res["warning"] = (f"sequential printing (complete_objects) is on: counted with {gap:g} mm between the copies (head clearance), and not sliced, "
+                              "because PrusaSlicer's command line does not check whether the print head would collide with finished parts. "
+                              "Arrange and check such a plate in PrusaSlicer, or pass overrides = {'complete_objects': '0'} to compare a normal plate")
+            res["compared"] = False
+            return res
+        if not slice:
+            return res
+
+        def figures(n, folder=None):
+            """Seconds and grams of a sliced plate with n copies, or the reason why there are none."""
+            r = plate_build([{"file": str(p), "copies": n}], config, overrides, gap, f"{p.stem}_x{n}", "gcode", wait_s, folder)
+            sl = r.get("slice") or {}
+            est = sl.get("estimates") or {}
+            t = Slicer.duration_s(est.get("estimated printing time (normal mode)", "")) if est else None
+            if not t:
+                return None, r, ("still slicing: job " + str(sl.get("job")) if sl.get("state") == "running" else str(sl.get("error") or sl.get("log_tail") or "no estimate in the result")[:200])
+            grams = sum(to_float(x, "filament") for x in str(est.get("filament used [g]", "0")).split(",") if x.strip())
+            return {"seconds": int(t), "grams": round(grams, 2)}, r, None
+        one, _, why = figures(1, tmp)
+        if not one:
+            res.update(compared=False, reason=f"one copy: {why}")
+            return res
+        full, tried = None, []
+        for n in range(count, max(1, count - 3), -1):
+            full, built, why = figures(n)
+            tried.append(n)
+            if full:
+                per_s, per_g = full["seconds"] / n, full["grams"] / n
+                res.update(copies=n, compared=True, plate_file=built["file"], single=one,
+                           full_plate={**full, "per_part_seconds": round(per_s), "per_part_grams": round(per_g, 2)},
+                           time_saved_per_part_pct=round((1 - per_s / one["seconds"]) * 100, 1),
+                           filament_saved_per_part_pct=round((1 - per_g / one["grams"]) * 100, 1) if one["grams"] else None)
+                break
+            if why.startswith("still slicing"):
+                break
+        if not full:
+            res.update(compared=False, reason=f"{tried[-1]} copies: {why}")
+        res["tried"] = tried
+        return res
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 # =============================================================================================
@@ -9960,6 +10438,89 @@ def scale_tiles(src, dest, boxes, factors, first_layer=False):
     Path(dest).write_text("\n".join(lines), encoding="utf-8", newline="\n")
 
 
+def sequential_slots(cfg, size, grow=0.0):
+    """Places for parts of size (w, d) that are printed one after another (complete_objects): lower left
+    corners (x, y) in reading order, back row first, left to right. Between two parts stays the head's
+    clearance radius of the print settings plus CALIB_BLOCK['margin']; grow = what a raft or brim adds on
+    each side, kept CALIB_BLOCK['edge'] away from the edge of the bed. PrusaSlicer's command line does not
+    check collisions of the head with finished parts (seen 2026-12-26), so the places are set here."""
+    radius = cfg_num(cfg, "extruder_clearance_radius", 0) or 0
+    if radius <= 0:
+        raise ValueError("printing one part after another needs Print Settings > Output options > Extruder clearance radius")
+    bed, (w, d), keep = bed_rect(cfg), size, 2 * (CALIB_BLOCK["edge"] + grow)
+    px, py = w + radius + CALIB_BLOCK["margin"], d + radius + CALIB_BLOCK["margin"]
+    count = lambda room, part, pitch: int((room - part) / pitch + 1e-9) + 1 if room >= part else 0
+    cols, rows = count(bed[2] - bed[0] - keep, w, px), count(bed[3] - bed[1] - keep, d, py)
+    ox = (bed[0] + bed[2] - ((cols - 1) * px + w)) / 2
+    oy = (bed[1] + bed[3] - ((rows - 1) * py + d)) / 2
+    return [(ox + c * px, oy + (rows - 1 - r) * py) for r in range(rows) for c in range(cols)]
+
+
+def scale_blocks(src, dest, boxes, factors):
+    """Copy a sliced G-code with the extruded amount of the part inside each box (x0, y0, x1, y1) times its
+    factor, in every layer of the part. Its raft (CALIB_SUPPORT) stays as sliced, so every block stands on the
+    same base. Speeds, paths, heights and retractions stay."""
+    lines = Path(src).read_text(encoding="utf-8", errors="replace").split("\n")
+    for m in gcode_moves(lines):
+        if not m.layer or m.de <= 0 or not (m.dx or m.dy) or m.feature in CALIB_SUPPORT or m.feature in ("Custom", "Skirt/Brim"):
+            continue
+        i = next((k for k, b in enumerate(boxes) if b[0] <= m.x <= b[2] and b[1] <= m.y <= b[3]), None)
+        if i is not None:
+            code, c, note = lines[m.line - 1].partition(";")
+            lines[m.line - 1] = re.sub(r"E(\d*\.?\d+)", lambda q: f"E{float(q.group(1)) * factors[i]:.5f}", code) + c + note
+    Path(dest).write_text("\n".join(lines), encoding="utf-8", newline="\n")
+
+
+def measure_blocks(path, boxes):
+    """Per box: (filament of the raft, filament of the part, first line, last line of its extrusions, top Z)."""
+    out = [[0.0, 0.0, None, None, 0.0] for _ in boxes]
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        for m in gcode_moves(fh):
+            if m.layer and m.de > 0 and (m.dx or m.dy) and m.feature not in ("Custom", "Skirt/Brim"):
+                i = next((k for k, b in enumerate(boxes) if b[0] <= m.x <= b[2] and b[1] <= m.y <= b[3]), None)
+                if i is not None:
+                    o = out[i]
+                    o[m.feature not in CALIB_SUPPORT] += m.de
+                    o[2], o[3], o[4] = m.line if o[2] is None else o[2], m.line, max(o[4], m.z)
+    return [tuple(o) for o in out]
+
+
+def filament_keys(cfg):
+    """Names of the settings in cfg that belong to the filament preset: exactly those of the filament preset selected in
+    PrusaSlicer when the presets are read (CONFIG_FROM_PRESETS), else by name (filament_*, FILAMENT_BY_NAME)."""
+    if CONFIG_FROM_PRESETS:
+        try:
+            base = Path(os.environ.get("APPDATA", "")) / "PrusaSlicer"
+            own = {k for k in full_preset("filament", selected_presets(base)["filament"], base)[0] if k in cfg}
+            if own:
+                return own - set(FILAMENT_META)
+        except Exception:
+            pass  # no presets to read: by name
+    return {k for k in cfg if k.startswith("filament_") or k in FILAMENT_BY_NAME} - set(FILAMENT_META)
+
+
+def filament_changes(before, after, keys):
+    """{setting: [value before, value after]} for the filament settings that differ between two configs. Numbers are
+    compared as numbers ("0.2" = ".2"), everything else as text."""
+    out = {}
+    for k in sorted(keys):
+        a, b = str(before.get(k, "")).strip(), str(after.get(k, "")).strip()
+        if a != b:
+            try:
+                same = [float(x) for x in a.split(",")] == [float(x) for x in b.split(",")]
+            except ValueError:
+                same = False
+            if not same:
+                out[k] = [a, b]
+    return out
+
+
+def blocks_one_by_one(measured):
+    """True when every box was printed completely before the next one started (sequential printing)."""
+    spans = sorted((o[2], o[3]) for o in measured if o[2] is not None)
+    return len(spans) == len(measured) and all(a[1] < b[0] for a, b in zip(spans, spans[1:]))
+
+
 def first_layer_offset(percent, layer_h):
     """Change of the Z offset (mm) that presses a first layer of layer_h on as much as percent more filament
     does: the same amount in a lower gap. More filament = nozzle closer = negative."""
@@ -10033,16 +10594,17 @@ def calibration_build(kind, start=None, end=None, step=None, temperature=None, c
     """Write a ready-to-print calibration G-code: kind = max_flow (mm3/s, default 15-35 in 2.5 steps),
     temperature (deg C, default hot to cold around the config's value), pressure_advance (M572 S in s,
     default range by nozzle, 0-0.06 for 0.4 mm; pressure_lines = numbered lines on the bed, pressure_advance =
-    tower), flow_tiles (numbered solid tiles with -6 to +6 % filament), retraction (two posts, mm rise per section),
+    tower), flow_tiles (numbered solid tiles with -6 to +6 % filament), flow_blocks (thick solid blocks on rafts, printed one
+    after another, 5 % steps, as many as fit with the head clearance; step_height = thickness), retraction (two posts, mm rise per section),
     shrinkage (L to measure with a caliper; end = arm length, default 140 mm, start = tall post, default 120 mm, 0 = without),
     first_layer (one-layer tiles with -10 to +10 % filament; the nozzle height is never changed) or
     ironing (tiles: speeds x flows). Returns file, steps with heights and how to read the print.
     found = results of earlier tests that this one is printed with (see calib_found)."""
-    kind = {"flow": "max_flow", "temp": "temperature", "pa": "pressure_lines", "lines": "pressure_lines", "pressure_tower": "pressure_advance", "tiles": "flow_tiles", "stringing": "retraction", "first": "first_layer", "firstlayer": "first_layer"}.get(str(kind).lower(), str(kind).lower())
-    if kind not in ("max_flow", "temperature", "pressure_lines", "pressure_advance", "flow_tiles", "retraction", "shrinkage", "ironing", "first_layer"):
-        raise ValueError("kind must be max_flow, temperature, pressure_lines, pressure_advance (tower), flow_tiles, retraction, shrinkage, first_layer or ironing")
+    kind = {"flow": "max_flow", "temp": "temperature", "pa": "pressure_lines", "lines": "pressure_lines", "pressure_tower": "pressure_advance", "tiles": "flow_tiles", "blocks": "flow_blocks", "flow_precise": "flow_blocks", "stringing": "retraction", "first": "first_layer", "firstlayer": "first_layer"}.get(str(kind).lower(), str(kind).lower())
+    if kind not in ("max_flow", "temperature", "pressure_lines", "pressure_advance", "flow_tiles", "flow_blocks", "retraction", "shrinkage", "ironing", "first_layer"):
+        raise ValueError("kind must be max_flow, temperature, pressure_lines, pressure_advance (tower), flow_tiles, flow_blocks, retraction, shrinkage, first_layer or ironing")
     base = Path(config) if config and Path(config).exists() else \
-        (PROFILE_DIR / f"{_safe_name(config)}.ini" if config else latest_gcode())
+        (PROFILE_DIR / f"{_safe_name(config)}.ini" if config else default_config())
     cfg, _ = read_config_file(base)
     first = lambda key, d: cfg_num({key: str(cfg.get(key, "")).split(",")[0]}, key, d)
     # The newest export may belong to another nozzle (found 2026-12-24: a 0.4 mm file in Downloads while
@@ -10058,6 +10620,10 @@ def calibration_build(kind, start=None, end=None, step=None, temperature=None, c
                                           "give config = a G-code / .3mf / .ini sliced for the installed nozzle", "config": str(base)}
         nozzle_check = f"printer and settings: {have:g} mm"
     fil_area = math.pi * (first("filament_diameter", 1.75) / 2) ** 2
+    if kind == "flow_blocks":  # only the presets count: nothing of a running calibration, no own temperature
+        if temperature is not None:
+            raise ValueError("flow_blocks always prints with the temperature of the filament preset; change it there")
+        found = {}
     found = dict(found or {})
     if temperature is None:
         temperature = found.get("temperature")
@@ -10070,7 +10636,7 @@ def calibration_build(kind, start=None, end=None, step=None, temperature=None, c
     common = {k: v for k, v in common.items() if k in cfg}
     plan = {"kind": kind, "config": str(base), "nozzle_check": nozzle_check, "filament": (cfg.get("filament_settings_id") or "").strip('"'),
             "nozzle_mm": first("nozzle_diameter", 0.4), "layer_height_mm": first("layer_height", 0.2)}
-    objects, per_object, h = [], {}, to_float(step_height, "step_height") if step_height is not None else None
+    objects, per_object, slots, grow, h = [], {}, None, 0.0, to_float(step_height, "step_height") if step_height is not None else None
     if h is not None and not 4 <= h <= 20:
         raise ValueError("step_height must be 4-20 mm")
     if kind == "max_flow":
@@ -10148,6 +10714,66 @@ def calibration_build(kind, start=None, end=None, step=None, temperature=None, c
         # Solid, so that a wrong amount adds up to the top; the top surface itself as in the user's prints.
         over = {**common, "brim_width": "0", "temperature": f"{temp:g}", "fill_density": "100%", "fill_pattern": "Rectilinear",
                 "top_solid_layers": "3", "bottom_solid_layers": "3"}
+        # The slicer's flow limit does not count the multiplier: the fullest tile runs above it (seen 2026-12-26: 21.4 at a limit of 20).
+        limit = to_float(found.get("filament_max_volumetric_speed") or first("filament_max_volumetric_speed", 0), "filament_max_volumetric_speed")
+        fullest = plan["extrusion_multiplier"] * (1 + vals[-1] / 100)
+        if limit and fullest > 1:
+            plan["flow_note"] = (f"the fullest tile ({fullest:.4g}) can reach {limit * fullest:.1f} mm3/s, above the filament's limit of {limit:g}: "
+                                 "as a real print with that multiplier would. The risk report names it; a rough top there can come from the limit")
+    elif kind == "flow_blocks":
+        if first("use_relative_e_distances", 1) != 1:
+            raise ValueError("flow_blocks needs relative E distances (Printer Settings > General)")
+        # Only the presets count here (user's rule of 2026-12-26): no value of a running calibration, no own temperature.
+        temp = first("temperature", 215)
+        h = h or CALIB_BLOCK["height"]
+        if h > 10:
+            raise ValueError("flow_blocks: step_height = thickness of a block, 4-10 mm")
+        lh, rafts = plan["layer_height_mm"], CALIB_BLOCK["raft_layers"]
+        # Sequential printing: the parts must stay below the gantry, and apart by the head's clearance radius.
+        tall, clear = round(h + (rafts + 2) * max(lh, 0.3), 2), first("extruder_clearance_height", 0)
+        if not clear or tall >= clear:
+            raise ValueError(f"flow_blocks: a block with its raft is about {tall:g} mm tall, the extruder clearance height of the print settings is {clear:g} mm")
+        grow = first("raft_expansion", 1.5) + first("raft_first_layer_expansion", 3)  # how far the raft reaches beyond the block (measured in a real slice)
+        slots = sequential_slots(cfg, (CALIB_BLOCK["side"], CALIB_BLOCK["side"]), grow)
+        fit = min(len(slots), CALIB_BLOCK["max"])
+        radius = first("extruder_clearance_radius", 0)
+        # The row is built around a multiplier of 1.0, whatever the preset holds; the last place belongs to the block
+        # with the preset's own value (user's rule of 2026-12-26). Values = deviation from 1.0 in %.
+        mult_now = to_float(first("extrusion_multiplier", 1), "extrusion_multiplier")
+        room = fit - 1
+        if start is None and end is None:
+            inc, n = abs(to_float(step, "step")) if step is not None else CALIB_BLOCK["step"], room if room % 2 else room - 1  # odd: 1.0 in the middle
+            if n < 3 or inc == 0:
+                raise ValueError(f"flow_blocks: only {fit} blocks fit on this bed with a clearance radius of {radius:g} mm; at least 4 are needed (use flow_tiles)")
+            vals = [round(inc * (k - (n - 1) / 2), 4) for k in range(n)]
+        else:
+            vals = _steps(-10 if start is None else start, 10 if end is None else end, CALIB_BLOCK["step"] if step is None else step, "flow_blocks")
+            if len(vals) > room:
+                raise ValueError(f"flow_blocks: {len(vals)} blocks wanted, {room} fit beside the block with the preset's value, on this bed with a clearance "
+                                 f"radius of {radius:g} mm (printed one after another)")
+        if vals[0] > vals[-1] or vals[0] < -20 or vals[-1] > 20:
+            raise ValueError("flow_blocks: deviation from a multiplier of 1.0 in %, rising, within -20 to 20")
+        mult_set = [round(1 + v / 100, 4) for v in vals] + [mult_now]  # the multiplier every block is printed with
+        vals = vals + [round((mult_now - 1) * 100, 4)]
+        plan["extrusion_multiplier"] = mult_now
+        plan.update(block_mm=h, raft_layers=rafts, places=fit, clearance_radius_mm=radius, sequential=True, reference_block=len(vals), multipliers=mult_set)
+        objects = [(f"block_{i}", ironing_tile(i, h)) for i in range(1, len(vals) + 1)]
+        # Solid and thick, so that a wrong amount adds up to the top; on a raft, so that the first layer and the
+        # Z offset have no part in it; one after another, as single parts are printed. Speeds, cooling, widths
+        # and the top surface are the user's own.
+        # None of these is a setting of the filament preset; the finished file is compared with the preset (filament_changes).
+        over = {**common, "brim_width": "0", "fill_density": "100%", "fill_pattern": "Rectilinear", "perimeters": "1",
+                "top_solid_layers": "3", "bottom_solid_layers": "3", "complete_objects": "on", "raft_layers": str(rafts)}
+        # A raft gap above the support gap makes PrusaSlicer report an "empty layer" under every block (real slice, 2026-12-26).
+        gap_raft, gap_support = first("raft_contact_distance", 0.1), first("support_material_contact_distance", 0.2)
+        if gap_support and gap_raft > gap_support:
+            over["raft_contact_distance"] = f"{gap_support:g}"
+        # The filament's own flow limit stays: a block above 1.0 then runs above it, exactly as a print with that multiplier
+        # would (the slicer's limit does not count the multiplier; real slice of 2026-12-26: 1.111 at a limit of 20 = 22.2 mm3/s).
+        limit = first("filament_max_volumetric_speed", 0)
+        if limit and max(mult_set) > 1:
+            plan["flow_note"] = (f"the fullest block ({max(mult_set):g}) can reach {limit * max(mult_set):.1f} mm3/s, above the filament's limit of {limit:g}: "
+                                 "as a real print with that multiplier would. The risk report names it; a rough top there can come from the limit")
     elif kind == "retraction":
         if first("use_relative_e_distances", 1) != 1 or first("use_firmware_retraction", 0) == 1:
             raise ValueError("retraction needs relative E distances and no firmware retraction (Printer Settings > General)")
@@ -10219,7 +10845,9 @@ def calibration_build(kind, start=None, end=None, step=None, temperature=None, c
             x0, y0 = min(p[0] for t in ts for p in t), min(p[1] for t in ts for p in t)
             placed.append((nm, [tuple((p[0] - x0, p[1] - y0, p[2]) for p in t) for t in ts]))
         sizes = [(max(p[0] for t in ts for p in t), max(p[1] for t in ts for p in t)) for _, ts in placed]
-        if kind in ("ironing", "flow_tiles", "first_layer"):  # keep the reading order: rows = flow, columns = speed
+        if kind == "flow_blocks":  # one after another: places with the head clearance between them
+            pos = slots[:len(placed)]
+        elif kind in ("ironing", "flow_tiles", "first_layer"):  # keep the reading order: rows = flow, columns = speed
             bed, cols, pitch = bed_rect(full), len(sp) if kind == "ironing" else min(4, len(placed)), 32.0
             rows = -(-len(placed) // cols)
             ox = (bed[0] + bed[2] - (cols * pitch - 6)) / 2
@@ -10265,6 +10893,25 @@ def calibration_build(kind, start=None, end=None, step=None, temperature=None, c
                 got = (b[1] / a[1] - 1) * 100 if a[1] else None
                 steps.append({"tile": i + 1, "value": v, "extrusion_multiplier": round(plan["extrusion_multiplier"] * (1 + v / 100), 4),
                               "measured": None if got is None else round(got, 2), "ok": got is not None and abs(got - v) < 0.1 and abs(a[0] - b[0]) < 1e-6})
+        elif kind == "flow_blocks":
+            g = grow + 3
+            boxes = [(x - g, y - g, x + w + g, y + d + g) for (x, y), (w, d) in zip(pos, sizes)]
+            scale_blocks(raw, dest, boxes, [w / mult_now for w in mult_set])  # the file is sliced with the preset's multiplier
+            before, after = measure_blocks(raw, boxes), measure_blocks(dest, boxes)
+            apart = blocks_one_by_one(after)
+            plan["one_by_one"] = apart
+            written = read_config_file(dest)[0] or {}
+            keys = filament_keys(cfg)
+            absent = sorted(k for k in keys if k not in written)  # a setting this PrusaSlicer version does not write (or know)
+            drift = filament_changes(cfg, written, keys - set(absent))
+            plan["filament_settings"] = {"preset": plan["filament"], "compared": len(keys) - len(absent), "changed": drift, **({"not_in_file": absent} if absent else {})}
+            same = not drift and len(keys) > len(absent)  # nothing differs, and there was something to compare
+            for i, (v, a, b) in enumerate(zip(vals, before, after)):
+                got = (b[1] / a[1] * mult_now - 1) * 100 if a[1] else None  # measured multiplier, as deviation from 1.0
+                steps.append({"tile": i + 1, "value": v, "extrusion_multiplier": mult_set[i],
+                              "measured": None if got is None else round(got, 2), "raft_mm": round(a[0], 1),
+                              "ok": got is not None and abs(got - v) < 0.1 and a[0] > 0 and abs(a[0] - b[0]) < 1e-6 and apart and same,
+                              **({"reference": True} if i == len(vals) - 1 else {})})
         elif kind == "first_layer":
             boxes = [(x - 1, y - 1, x + w + 1, y + d + 1) for (x, y), (w, d) in zip(pos, sizes)]
             scale_tiles(raw, dest, boxes, [1 + v / 100 for v in vals], first_layer=True)
@@ -10322,7 +10969,8 @@ def calibration_build(kind, start=None, end=None, step=None, temperature=None, c
                 steps.append(st)
         if not all(s["ok"] for s in steps):
             os.remove(dest)  # our own file, just written: a wrong test must not be printed
-            return {"ok": False, "error": "self-check failed: the file does not contain the wanted steps; nothing was kept", "steps": steps}
+            return {"ok": False, "error": "self-check failed: the file does not contain the wanted steps; nothing was kept", "steps": steps,
+                    **({"filament_settings": plan["filament_settings"]} if plan.get("filament_settings") else {})}
         est, summ = _gcode_summary(dest)[2], {}
         for k in ("estimated printing time (normal mode)", "total filament used [g]"):
             summ[k] = est.get(k)
@@ -10338,6 +10986,11 @@ def calibration_build(kind, start=None, end=None, step=None, temperature=None, c
         out["estimates_note"] = "without the lines, they add about a minute"
     if kind == "retraction":
         out["note"] += ". Print this file as it is: slicing the model again would remove the different lengths"
+    if kind == "flow_blocks":
+        out["note"] += (". Print this file as it is: the blocks are printed one after another, each on its own raft, and slicing the model "
+                        "again would lose the different amounts. The places keep the head clearance of the print settings")
+        out["reference_note"] = (f"the row is built around a multiplier of 1.0 (the middle block); block {info['reference_block']}, the last one, has the "
+                                 f"value of the filament preset ({info['extrusion_multiplier']:g}), for comparison")
     if kind == "first_layer":
         out["note"] += ". One layer, a few minutes. Print this file as it is; the nozzle height is the same for all tiles"
     if kind == "max_flow":
@@ -10388,19 +11041,35 @@ def calibration_read(file=None, z=None, tile=None, values=None):
             res["note"] = ("best at the end of the range: the first layer is clearly off. Check first that nozzle and sheet are clean and the sheet "
                            "fits the preset; then repeat the test. ") + res["note"]
         return res
-    if kind == "flow_tiles":
+    if kind in ("flow_tiles", "flow_blocks"):
         s = next((s for s in steps if tile is not None and s["tile"] == int(tile)), None)
         if s is None:
             raise ValueError(f"tile must be 1-{len(steps)} (number of notches in the front edge)")
         res.update(best=s, settings={"extrusion_multiplier": f"{s['extrusion_multiplier']:g}"}, test_temperature=t.get("test_temperature"),
                    note="valid for this filament and nozzle")
-        gap = steps[1]["value"] - steps[0]["value"]
-        if s in (steps[0], steps[-1]):
-            up = s is steps[-1]
-            res.update(repeat=True, next_test={"start": s["value"] if up else s["value"] - 6 * gap, "end": s["value"] + 6 * gap if up else s["value"], "step": gap})
-            res["note"] = "best at the end of the range, the real value may be beyond it: run next_test"
-        elif abs(s["value"]) >= 3:
-            res["note"] += "; the flow changes by 3 % or more: check pressure advance once more afterwards"
+        ramp = [x for x in steps if not x.get("reference")]  # without the block that has the preset's own value
+        gap, blocks = ramp[1]["value"] - ramp[0]["value"], kind == "flow_blocks"
+        span = (len(ramp) - 1) * gap if blocks else 6 * gap
+        if s in (ramp[0], ramp[-1]):
+            up = s is ramp[-1]
+            nxt = {"start": s["value"] if up else s["value"] - span, "end": s["value"] + span if up else s["value"], "step": gap}
+            if blocks:  # a test may not leave -20 to +20 %
+                nxt["start"], nxt["end"] = max(-20.0, nxt["start"]), min(20.0, nxt["end"])
+            res["note"] = "best at the end of the range, the real value may be beyond it"
+            if nxt["start"] < nxt["end"]:
+                res.update(repeat=True, next_test=nxt)
+                res["note"] += ": run next_test" + (" (kind flow_blocks)" if blocks else "")
+            else:
+                res["note"] += ", but the test cannot go further than 20 %: check nozzle, filament diameter and extruder first"
+        else:
+            moved = abs(s["extrusion_multiplier"] / t["extrusion_multiplier"] - 1) * 100 if blocks and t.get("extrusion_multiplier") else abs(s["value"])
+            if s.get("reference"):
+                res["note"] += "; this is the value the filament preset already has"
+            if moved >= 3:
+                res["note"] += "; the flow changes by 3 % or more: check pressure advance once more afterwards"
+            if blocks and gap > 2:
+                res["fine_test"] = {"kind": "flow_blocks", "start": max(-20.0, s["value"] - 4), "end": min(20.0, s["value"] + 4), "step": 2}
+                res["note"] += "; coarse steps: fine_test builds the finer row around this value (optional)"
         return res
     if kind == "shrinkage":
         if not values:
@@ -10549,7 +11218,7 @@ def calib_session_start(level="standard", config=None, filament=None, restart=Fa
     count as 'copied' until their own test is read (same filament in another colour)."""
     if level is not None and level not in CALIB_LEVELS:
         raise ValueError(f"level must be {', '.join(CALIB_LEVELS)}")
-    base = Path(config) if config else latest_gcode()
+    base = Path(config) if config else default_config()
     cfg, _ = read_config_file(base)
     one = lambda key: str(cfg.get(key, "")).split(",")[0].strip().strip('"')
     name = str(filament or str(cfg.get("filament_settings_id", "")).split(";")[0].strip().strip('"')).strip()
@@ -10673,7 +11342,8 @@ def calib_session_build(s, test=None, **options):
 
 def calib_test_kinds(test):
     """Kinds of test files that can answer a step of the cycle."""
-    return {CALIB_KIND.get(test, test), test[:-5] if test.endswith("_fine") else test}
+    kinds = {CALIB_KIND.get(test, test), test[:-5] if test.endswith("_fine") else test}
+    return kinds | {"flow_blocks"} if "flow_tiles" in kinds else kinds  # the blocks answer the same question as the tiles
 
 
 def calib_test_fits(s, test, t):
@@ -11016,7 +11686,8 @@ def patuner_call(path, post=False, timeout=90):
 
 def patuner_results(hours=24, filament=None, apply=False, runs=3):
     """Pressure advance and max flow from the newest PATuner runs (at most runs each, not older than hours).
-    Several runs at the same temperature: pressure advance = their mean, max flow = the lowest one. apply=True
+    Several runs at the same temperature: pressure advance = their mean, max flow = their median (until 2.7.1: the
+    lowest, which let one low outlier decide). apply=True
     stores them in the calibration session (default: the last used one) as results of pressure_advance and max_flow."""
     hours, now = to_float(hours, "hours"), time.time()
     if not 0 < hours <= 24 * 30:
@@ -11051,11 +11722,15 @@ def patuner_results(hours=24, filament=None, apply=False, runs=3):
             out[key] = {"value": None, "runs": rows, "note": f"no run with a result in the last {hours:g} h"}
             continue
         vs = [x[key] for x in same]
-        value = round(sum(vs) / len(vs), 3) if key == "pressure_advance" else math.floor(min(vs) * 2 + 1e-9) / 2
+        mid = sorted(vs)[len(vs) // 2] if len(vs) % 2 else sum(sorted(vs)[len(vs) // 2 - 1:len(vs) // 2 + 1]) / 2
+        value = round(sum(vs) / len(vs), 3) if key == "pressure_advance" else math.floor(mid * 2 + 1e-9) / 2
         found[key] = (value, same[0]["temperature"])
         out[key] = {"value": value, "unit": unit, "temperature": same[0]["temperature"], "from_runs": len(same), "runs": rows,
                     "how": "mean of the runs, rounded to 0.001" if key == "pressure_advance" else
-                           "lowest run, rounded down to 0.5; PATuner's own safety margin is already in it"}
+                           "median of the runs, rounded down to 0.5; PATuner's own safety margin is already in it"}
+        if key == "max_flow" and len(vs) > 1 and max(vs) - min(vs) > PATUNER_FLOW_SPREAD * mid:
+            out[key]["warning"] = (f"the runs differ by {max(vs) - min(vs):.1f} mm3/s ({min(vs):g} to {max(vs):g}): "
+                                   "repeat the measurement before using the median")
         if key == "pressure_advance" and max(vs) - min(vs) > 0.006:
             out[key]["warning"] = f"the runs differ by {max(vs) - min(vs):.3f}: repeat the measurement before using the mean"
         if len(good) > len(same):
@@ -11948,6 +12623,16 @@ def build_server():
         """Saved print results, newest first; query filters by any text (material, project, issue)."""
         return {"feedback": Slicer.feedback_list(query, limit)}
 
+    @mcp.tool(name="print_feedback_insights")
+    @graceful
+    def print_feedback_insights_tool(filament: str | None = None, printer: str | None = None) -> dict:
+        """What the user's own saved print results (print_feedback_save) show for a filament preset
+        (text in its name; default all) and optionally a printer preset: number of prints, mean rating,
+        the weakest of adhesion / strength / surface, issues seen more than once, setting values whose
+        prints were rated clearly better or worse, the trend and a warning when the newest prints went
+        wrong. Read only, no AI, no GUI; with few prints it is a hint, not proof: say so."""
+        return feedback_insights(filament, printer)
+
     @mcp.tool(name="slice_file")
     @graceful
     def slice_file_tool(model: str, config: str | None = None, overrides: dict[str, str] | None = None,
@@ -12019,6 +12704,20 @@ def build_server():
         (positions kept). The user opens the .3mf in PrusaSlicer; the MCP never opens it."""
         return plate_build(models, config, overrides, spacing, name, export, min(int(wait_s), 120))
 
+    @mcp.tool(name="plate_fill")
+    @graceful
+    def plate_fill_tool(model: str, config: str | None = None, overrides: dict[str, str] | None = None,
+                        spacing: float = 6.0, max_copies: int | None = None, slice: bool = True, wait_s: int = 40) -> dict:
+        """How many copies of one model (.stl / .3mf) fit on the bed, and the print time and filament
+        per part on a full plate against a single print (headless, PrusaSlicer's CLI; nothing is opened
+        or printed). The count uses the MCP's row packing without turning the part, with room for brim
+        and skirt. slice=false gives the count only. A slice that is still running after wait_s comes
+        back as 'reason' with its job: read it with slice_file_status and work out time / copies.
+        The full plate is kept as a project .3mf (plate_file) the user can open. Settings: config, else
+        the presets selected in PrusaSlicer (result 'config'). With sequential printing on it only counts
+        (with the head clearance) and does not slice: pass that warning on."""
+        return plate_fill(model, config, overrides, spacing, max_copies, slice, min(int(wait_s), 50))
+
     @mcp.tool()
     @graceful
     def slice_file_status(job: str | None = None) -> dict:
@@ -12039,14 +12738,17 @@ def build_server():
     @mcp.tool(name="profile_recommend")
     @graceful
     def profile_recommend_tool(purpose: str, material: str | None = None, variant: str | None = None,
-                               read_live: bool = True) -> dict:
+                               read_live: bool = True, level: str | None = None, load: str | None = None) -> dict:
         """Recommendation by purpose (strong, outdoor, flexible, visual, draft, vase, speed; free text
         is matched): material with the reason and your installed filament presets of that type, the
         print preset of the right family for your printer variant (from PrusaSlicer.ini, e.g.
         'COREONE HF0.4'), key settings with a reason each and, with read_live, which already fit in
         the open project (read only, view restored, never starts PrusaSlicer). Proposal only: show it,
-        then after the user's OK select_preset + set_settings(proposed_batch), dry_run first."""
-        return profile_recommend(purpose, material, variant, read_live)
+        then after the user's OK select_preset + set_settings(proposed_batch), dry_run first.
+        For 'strong' ask how the part is loaded: level = light / firm / heavy and load = any / press /
+        bend / pull / twist / impact (free text is matched) adapt walls, faces, infill and add advice on
+        the orientation; for one object of several use object_setting_set with these values."""
+        return profile_recommend(purpose, material, variant, read_live, level, load)
 
     @mcp.tool(name="inspect_print_file")
     @graceful
@@ -12303,7 +13005,14 @@ def build_server():
         default +15 to -20 deg C around the preset in 5s), pressure_lines (numbered lines on the bed, slow - fast -
         slow, one M572 value each, default range by nozzle: 0-0.06 for 0.4 mm, 0-0.039 for 0.6 mm; the recommended pressure
         advance test), pressure_advance (the same values as a tower with sharp corners), flow_tiles (numbered solid tiles
-        with -6 to +6 % filament, for the extrusion multiplier; no scale needed), retraction (two posts with a gap, 7 sections, retraction
+        with -6 to +6 % filament, for the extrusion multiplier; no scale needed; the quick test), flow_blocks (the precise test for the same
+        value: 5 mm thick solid blocks with notches, each on its own raft so the first layer has no influence, printed one after another
+        with the head clearance of the print settings between them; always with the filament preset's own settings and the user's own
+        speeds (no value of a running calibration, no temperature argument; the finished file is compared with the preset); the row is built around a
+        multiplier of 1.0, NOT around the current value: default 0.90 to 1.10 in 5 % steps, as many blocks as fit safely, and the last
+        block always has the value of the filament preset; start / end / step = deviation from 1.0 in %; about 1 hour with heating and 30 g for six;
+        step_height = thickness 4-10 mm),
+        retraction (two posts with a gap, 7 sections, retraction
         rises in 0.2 mm steps from just below the current value; against hairs), shrinkage (L-shaped part to measure with a caliper in X, Y, Z;
         end = arm length, default 140 mm for a 150 mm caliper; start = tall post, default 120 mm = about 2 h, 0 = X and Y only, about 45 min)
         first_layer (one-layer tiles with -10 to +10 % filament in 5 % steps: is the first layer pressed on right? The nozzle height is
@@ -12320,7 +13029,7 @@ def build_server():
         """Turn a printed calibration test (default: the newest) into settings. max_flow: z = height in mm
         where the wall starts to look bad (omit if all is good) -> recommended limit with safety margin.
         temperature: z = height of the best step. pressure_lines: tile = number printed next to the most even line; pressure_advance: z = height with the
-        sharpest corners; flow_tiles: tile = best tile -> extrusion multiplier; first_layer: tile = best tile -> nothing to change, or a Z offset for the printer settings. Pressure advance gives an M572 value (belongs into the filament's start G-code) and a finer next_test. ironing: tile = best tile (number of notches).
+        sharpest corners; flow_tiles / flow_blocks: tile = best tile or block -> extrusion multiplier (flow_blocks: fine_test = the finer row around it, optional); first_layer: tile = best tile -> nothing to change, or a Z offset for the printer settings. Pressure advance gives an M572 value (belongs into the filament's start G-code) and a finer next_test. ironing: tile = best tile (number of notches).
         retraction: tile = LOWEST section without hairs, counted from the bottom, 0 = all sections alike. shrinkage: values = the caliper
         readings in mm in the order of 'read' (6 or 9; without the tall post 4 or 6) -> shrinkage with range and what to enter. Use only
         what the user saw. Apply with set_settings or keep it with filament_preset_create (after OK)."""
@@ -12378,7 +13087,7 @@ def build_server():
         """Results of PrusaPATuner (CNC Kitchen's load cell tool, must run on this PC): pressure advance and max
         flow from its newest saved runs (not older than hours), without a test print. Read only: SliceMate never
         starts or stops a measurement there. Several runs at one temperature: pressure advance = mean, max flow =
-        the lowest. Without apply only the values: show them, with any warning. apply=true (after the user's OK)
+        the median. Without apply only the values: show them, with any warning. apply=true (after the user's OK)
         stores them in the calibration session (default: the last used one, or filament) as results of
         pressure_advance and max_flow; later results that no longer fit are listed in outdated. PATuner not
         running = clear error: ask the user to start it."""
@@ -12413,7 +13122,9 @@ def build_server():
         thinner than the nozzle (high: may be dropped) or than 2 x nozzle (medium: one line per side,
         weak), small islands; each with Z range, place (centre / box in mm) and area. file = .stl /
         .3mf, default the open project's SAVED .3mf; nozzle from its config; step = cut distance
-        (default height / 50). Look at a finding after slicing with gcode_layer_image(z=...)."""
+        (default height / 50). Look at a finding after slicing with gcode_layer_image(z=...).
+        Each object also has 'stand': how far it can tilt before it falls (lean_deg), with a severity
+        and advice for tall, narrow or overhanging parts (geometry only)."""
         return printability(file, nozzle, step)
 
     @mcp.tool()
@@ -12685,6 +13396,14 @@ def cli(args):
                 kv = dict(a.split("=", 1) for a in args[1:] if "=" in a)
                 r = model_image(next((a for a in args[1:] if "=" not in a), None), kv.get("view", "iso"),
                                 int(kv["object"]) if "object" in kv else None, int(kv.get("width", 800)))[1]
+            elif cmd == "insights":  # insights [filament words] [printer=...]: what the saved print ratings show
+                kv = dict(a.split("=", 1) for a in args[1:] if "=" in a)
+                r = feedback_insights(" ".join(a for a in args[1:] if "=" not in a) or None, kv.get("printer"))
+            elif cmd == "fill":  # fill part.stl [config=..] [spacing=6] [max=20] [--count] [key=value]: copies per plate
+                kv = dict(a.split("=", 1) for a in args[2:] if "=" in a)
+                special = {k: kv.pop(k) for k in ("config", "spacing", "max") if k in kv}
+                r = plate_fill(args[1], special.get("config"), kv or None, to_float(special.get("spacing", 6), "spacing"),
+                               int(special["max"]) if "max" in special else None, "--count" not in args, 3600)
             elif cmd == "printability":  # printability [file.stl|.3mf] [nozzle=0.4] [step=0.5]
                 kv = dict(a.split("=", 1) for a in args[1:] if "=" in a)
                 r = printability(next((a for a in args[1:] if "=" not in a), None),
@@ -12700,7 +13419,7 @@ def cli(args):
             elif cmd == "recommend":  # recommend <purpose words> [material=ASA] [variant="COREONE HF0.4"] [--no-live]
                 kv = dict(a.split("=", 1) for a in args[1:] if "=" in a)
                 words = " ".join(a for a in args[1:] if "=" not in a and not a.startswith("--"))
-                r = profile_recommend(words, kv.get("material"), kv.get("variant"), "--no-live" not in args)
+                r = profile_recommend(words, kv.get("material"), kv.get("variant"), "--no-live" not in args, kv.get("level"), kv.get("load"))
             elif cmd == "inspect":  # inspect [file]: metadata of a .gcode / .3mf (newest export by default)
                 r = inspect_print_file(args[1] if len(args) > 1 else None)
             elif cmd == "ini":  # ini <name> [base] [key=value ...]: write profiles/<name>.ini (validated)

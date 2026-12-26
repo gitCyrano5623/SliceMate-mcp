@@ -2,7 +2,7 @@
   "manifest_version": "0.4",
   "name": "slicemate-mcp",
   "display_name": "SliceMate for PrusaSlicer",
-  "version": "2.6.5",
+  "version": "2.7.2",
   "description": "Read and change settings live in the project open in PrusaSlicer (unofficial, Windows only)",
   "long_description": "SliceMate lets Claude read and change settings live in the project currently open in PrusaSlicer 2.9.8 on Windows 11. PrusaSlicer must be set to English. It can show where a setting is, guide you through a filament calibration, compare variants, explain settings, check G-code for risks, and save and restore snapshots of all settings.\n\nPrinter control is optional and off by default. Your files are kept in the folder `SliceMate` in your user folder.\n\nUnofficial community project, not affiliated with Prusa Research or Anthropic. Do not use it together with a manual SliceMate setup.",
   "author": {
@@ -174,6 +174,10 @@
       "description": "Saved print results, newest first; query filters by any text (material, project, issue)"
     },
     {
+      "name": "print_feedback_insights",
+      "description": "What your own saved print ratings show for a filament: mean rating, weakest area, repeated issues, better / worse setting values, trend"
+    },
+    {
       "name": "slice_file",
       "description": "Slice a model file (.stl / .3mf / .obj / .step) WITHOUT the GUI, with PrusaSlicer's own CLI in an isolated data folder (the running PrusaSlicer and the open project are not touched). config = an..."
     },
@@ -200,6 +204,10 @@
     {
       "name": "plate_build",
       "description": "Put several models and copies on one bed WITHOUT the GUI: models = [\"a.stl\", {\"file\": \"b.stl\", \"copies\": 3}] (.stl / .3mf), arranged by the MCP (rows, spacing mm, centred, checked against the bed..."
+    },
+    {
+      "name": "plate_fill",
+      "description": "How many copies of a model fit on the bed, and time and filament per part on a full plate against a single print (headless)"
     },
     {
       "name": "slice_file_status",
