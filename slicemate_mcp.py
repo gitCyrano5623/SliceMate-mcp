@@ -11,7 +11,7 @@
 # Copyright (C) 2026 gitCyrano5623
 """
 SYNOPSIS
-    SliceMate-mcp v2.7.2 (formerly PrusaSlicer Live MCP): a slicing assistant for PrusaSlicer, unofficial
+    SliceMate-mcp v2.7.3 (formerly PrusaSlicer Live MCP): a slicing assistant for PrusaSlicer, unofficial
     Reads and writes settings of the project currently open in PrusaSlicer 2.9.x
     (Windows), live, via Win32 messages. No mouse, no keyboard focus, no files.
 
@@ -82,6 +82,9 @@ HOW IT WORKS
     - Spools (spools.json): remaining weight, enough for a print?, booked only on request
     - New filament presets (filament_preset_create): full copy + changes, checked by PrusaSlicer's CLI,
       new files only, confirm needed (the only write into PrusaSlicer's folders)
+    - Calibration preset (calibration_preset): a new filament starts as a copy of a base filament with the
+      values of its data sheet, version 0.1.0 in the notes; every calibration result is written into it
+      (0.1.1, 0.1.2 ...), calibration_finish makes it 1.0.0 = calibrated
     - Model picture (#42): .stl / .3mf drawn with a depth buffer in pure Python, paint in colour
     - Printability check (#39): thin walls (< nozzle, < 2 x nozzle) and small islands from mesh cuts
       (scanline intervals + morphological opening with a disk, pure Python), with Z range and place
@@ -321,8 +324,10 @@ DESIGN RULES (keep them when extending)
     - Read back every write and report before/after/ok; refuse greyed-out and multi-line fields.
     - Look handles up fresh: PrusaSlicer destroys and recreates page controls on every page switch.
     - Risky menu commands need confirm=True, which Claude only sends after the user said yes.
-    - PrusaSlicer's own folders are read only, with one exception (user decision 2026-12-24):
-      filament_preset_create adds NEW preset files with confirm=True, it never changes one.
+    - PrusaSlicer's own folders are read only, with two exceptions (user decisions 2026-12-24 and 2026-12-26):
+      filament_preset_create / calibration_preset add NEW filament preset files with confirm=True, and a
+      calibration updates the preset that calibration_preset made for it (version line in its notes): old
+      file kept, checked by PrusaSlicer's CLI, not while PrusaSlicer is open. No other preset is ever changed.
     - Every tool returns a dict; errors are {"ok": False, "error": ...}, never an exception.
 
 USER SETTINGS (edit here)
@@ -462,7 +467,7 @@ CALIB_MARGIN = 0.12
 # folder (used by the MCPB bundle: an update replaces the program folder, never the data folder); only
 # the manual always stays next to the script. Output folders are created on first use. The
 # Slicer class refers to the *_DIR / *_FILE names below as class attributes (tests redirect them).
-VERSION = "2.7.2"
+VERSION = "2.7.3"
 MANUAL_VERSION = "2.9.8"  # PrusaSlicer version the bundled manual was generated from
 APP_DIR = Path(__file__).parent
 DATA_DIR = Path(os.environ["SLICEMATE_DATA"].strip()).expanduser() if os.environ.get("SLICEMATE_DATA", "").strip() else APP_DIR
@@ -494,6 +499,10 @@ SLICE_DIR = DATA_DIR / "slices"
 MODEL_DIR = DATA_DIR / "models"
 # calibration_build: test G-codes with their step lists (.json)
 CALIB_DIR = DATA_DIR / "calibration"
+# calibration_preset: what was given for a new filament preset (data sheet values, ranges, versions)
+PRESET_DIR = CALIB_DIR / "presets"
+# filament_preset_update: the preset file as it was before each change (<name>_v<version>_<time>.ini)
+PRESET_VERSIONS_DIR = PRESET_DIR / "versions"
 # spool_save / spool_use: the user's spools (the version before the last change is kept as .bak)
 SPOOL_FILE = DATA_DIR / "spools.json"
 PRINTABLES_DIR = DATA_DIR / "downloads" / "printables"
@@ -1122,6 +1131,18 @@ CALIB_DIGITS = {
     "5": (((1, 1), (0, 1), (0, .5), (1, .5), (1, 0), (0, 0)),), "6": (((1, 1), (0, 1), (0, 0), (1, 0), (1, .5), (0, .5)),),
     "7": (((0, 1), (1, 1), (1, 0)),), "8": (((0, .5), (0, 0), (1, 0), (1, 1), (0, 1), (0, .5), (1, .5)),),
     "9": (((1, .5), (0, .5), (0, 1), (1, 1), (1, 0), (0, 0)),)}
+# Calibration preset (calibration_preset): versions in the filament notes. blank = copy of the base without any
+# data, data = values of the data sheet in; each calibration step raises the last number (0.1.1, 0.1.2 ...);
+# final = all steps done and the control print fits.
+PRESET_VERSIONS = {"blank": "0.0.1", "data": "0.1.0", "final": "1.0.0"}
+PRESET_VERSION_LINE = "SliceMate preset v"  # start of a version line in the filament notes
+PRESET_TEMP_STEP = 5  # deg C: rounding of the middle of a data sheet range (only used when the base preset has no value)
+# Fields of a data sheet with one value -> (filament setting, unit for the notes).
+PRESET_DATA = {"density": ("filament_density", "g/cm3"), "diameter": ("filament_diameter", "mm"), "cost_per_kg": ("filament_cost", "per kg"),
+               "spool_weight": ("filament_spool_weight", "g"), "max_flow": ("filament_max_volumetric_speed", "mm3/s"),
+               "chamber": ("chamber_temperature", "deg C")}
+# Temperature ranges of a data sheet -> (setting, its first-layer setting, name in the notes).
+PRESET_RANGES = {"nozzle": ("temperature", "first_layer_temperature", "nozzle"), "bed": ("bed_temperature", "first_layer_bed_temperature", "bed")}
 CALIB_PA_MARK = "; SliceMate calibration"  # ends the line filament_preset_create adds to the start G-code
 # Names of the calibrated values in the report (calibration_report).
 CALIB_NAMES = {"temperature": "Nozzle temperature (deg C)", "filament_max_volumetric_speed": "Max volumetric flow (mm3/s)",
@@ -6234,6 +6255,13 @@ def preflight(file=None, run_risk=True):
             add("past prints", "warn", seen["warning"] + " (print_feedback_insights shows more)")
     except Exception:
         pass  # unreadable ratings never stand in the way of a print
+    # A filament preset whose calibration is not finished (calibration_preset): a note, never a blocker.
+    try:
+        note = preset_calibration_note((cfg.get("filament_settings_id") or "").split(";")[0].strip().strip('"'), src)
+        if note:
+            add("filament preset", "warn", note)
+    except Exception:
+        pass  # an unreadable preset folder never stands in the way of a print
     # Only when the user tracks a loaded spool; a wrong number there must never stop a print.
     try:
         if cfg and any(x.get("loaded") and not x.get("archived") for x in load_spools()):
@@ -7402,23 +7430,27 @@ def full_preset(kind, name, base_dir):
     return _resolve(name, secs, {}), "system"
 
 
-def selected_config(base_dir=None, complete=True):
+def selected_config(base_dir=None, complete=True, filament=None, out=None):
     """Path of one .ini (SELECTED_FILE) with the settings of the printer, filament and print preset that are
     selected in PrusaSlicer, read from its own folder (#50): user presets from <kind>/<name>.ini, system
     presets from the vendor bundles with their parents. complete=True lets PrusaSlicer's CLI load and save
     the file once (headless, temporary data folder), which fills in every setting the presets leave at its
     default. The file is written again only when the selection or one of the preset files changed. Saved
-    presets only: a change that is not saved in the open project is not in it."""
+    presets only: a change that is not saved in the open project is not in it. filament = another filament
+    preset than the selected one, out = another file (a preset-first calibration uses both)."""
     import hashlib
     base = Path(base_dir) if base_dir else Path(os.environ.get("APPDATA", "")) / "PrusaSlicer"
     names = selected_presets(base)
+    if filament:
+        names["filament"] = filament
+    target = Path(out) if out else SELECTED_FILE
     seen = sorted({(str(f), int(f.stat().st_mtime), f.stat().st_size) for kind in PRESET_KINDS for f in preset_files(kind, names[kind], base)})
     stamp = hashlib.sha1(json.dumps([names, seen, bool(complete)], sort_keys=True).encode()).hexdigest()[:16]
     mark = f"# presets: {stamp}"
-    if SELECTED_FILE.exists():
-        with open(SELECTED_FILE, encoding="utf-8", errors="replace") as fh:
+    if target.exists():
+        with open(target, encoding="utf-8", errors="replace") as fh:
             if mark in [fh.readline().strip() for _ in range(3)]:
-                return SELECTED_FILE
+                return target
     merged, sources = {}, []
     for kind in PRESET_KINDS:
         cfg, src = full_preset(kind, names[kind], base)
@@ -7426,8 +7458,8 @@ def selected_config(base_dir=None, complete=True):
         sources.append(f"{kind} = {names[kind]} ({src})")
     for kind in PRESET_KINDS:
         merged[f"{kind}_settings_id"] = names[kind]
-    SELECTED_FILE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = SELECTED_FILE.with_suffix(".tmp")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(".tmp")
     tmp.write_text("\n".join(f"{k} = {merged[k]}" for k in sorted(merged)) + "\n", encoding="utf-8")
     done = "not completed (presets only)"
     exe = find_prusaslicer_console() if complete else None
@@ -7448,8 +7480,8 @@ def selected_config(base_dir=None, complete=True):
     head = [f"# generated by SliceMate-mcp {VERSION} on {time.strftime('%Y-%m-%d %H:%M:%S')}: presets selected in PrusaSlicer, {done}",
             mark, "# " + "; ".join(sources)]
     tmp.write_text("\n".join(head + [f"{k} = {merged[k]}" for k in sorted(merged)]) + "\n", encoding="utf-8")
-    os.replace(tmp, SELECTED_FILE)
-    return SELECTED_FILE
+    os.replace(tmp, target)
+    return target
 
 
 def default_config():
@@ -11218,10 +11250,12 @@ def calib_session_start(level="standard", config=None, filament=None, restart=Fa
     count as 'copied' until their own test is read (same filament in another colour)."""
     if level is not None and level not in CALIB_LEVELS:
         raise ValueError(f"level must be {', '.join(CALIB_LEVELS)}")
-    base = Path(config) if config else default_config()
+    # A filament preset made by calibration_preset: its calibration works from the presets (preset first).
+    own = None if config or not (filament or CONFIG_FROM_PRESETS) else preset_first(filament)
+    base = Path(config) if config else preset_first_config(own["name"]) if own else default_config()
     cfg, _ = read_config_file(base)
     one = lambda key: str(cfg.get(key, "")).split(",")[0].strip().strip('"')
-    name = str(filament or str(cfg.get("filament_settings_id", "")).split(";")[0].strip().strip('"')).strip()
+    name = str(own["name"] if own else filament or str(cfg.get("filament_settings_id", "")).split(";")[0].strip().strip('"')).strip()
     if not name:
         raise ValueError(f"{base.name} does not name a filament preset: give filament = its name")
     nozzle, hf = to_float(one("nozzle_diameter") or 0.4, "nozzle_diameter"), {"1": True, "0": False}.get(one("nozzle_high_flow"))
@@ -11251,6 +11285,11 @@ def calib_session_start(level="standard", config=None, filament=None, restart=Fa
          "created": time.strftime("%Y-%m-%d %H:%M"), "before": {"temperature": one("temperature"),
          "filament_max_volumetric_speed": one("filament_max_volumetric_speed"), "extrusion_multiplier": one("extrusion_multiplier"), "pressure_advance": active_pressure_advance(base, cfg)},
          "tests": {}, "results": {}, "history": []}
+    if own:
+        s.update(preset_first=True, presets={k: one(f"{k}_settings_id") for k in PRESET_KINDS}, preset_version=own["version"])
+        note = preset_nozzle_note(full_filament(own["name"], Path(os.environ.get("APPDATA", "")) / "PrusaSlicer")[0], nozzle, hf)
+        if note:
+            s["preset_warning"] = note
     if ref:
         s["like"] = ref["filament"]
         for st, r_ in ref["results"].items():
@@ -11330,6 +11369,21 @@ def calib_session_build(s, test=None, **options):
         options.update((s["tests"].get(test) or {}).get("next_test") or {})
         if test == "pressure_advance_fine" and "start" not in options:
             options.update(s["results"]["pressure_advance"].get("next_test") or {})
+    sheet = None
+    if s.get("preset_first"):
+        up = calib_preset_sync(s, "results so far")
+        if not up.get("ok"):
+            return {"ok": False, "step": test, "error": "the filament preset does not have the results of the calibration yet: " + str(s.get("preset_pending")),
+                    **({"close_prusaslicer": True} if up.get("close_prusaslicer") else {})}
+        why = calib_preset_refresh(s)
+        if why:
+            return {"ok": False, "error": why, "step": test}
+        # The temperature test covers the range of the data sheet (hot to cold) unless a range is asked for.
+        sheet = preset_record(s["filament"]).get("ranges", {}).get("temperature")
+        if test == "temperature" and sheet and sheet[1] - sheet[0] >= 10 and not {"start", "end"} & set(options):
+            options.update(start=sheet[1], end=sheet[0])
+        else:
+            sheet = None
     found = calib_found(s, test)
     if s["results"].get(test, {}).get("status") == "copied":  # test around the value of the other filament
         found.update(s["results"][test]["values"])
@@ -11337,6 +11391,10 @@ def calib_session_build(s, test=None, **options):
     if out.get("ok"):
         s["tests"][test] = {"file": out["file"], "built": time.strftime("%Y-%m-%d %H:%M")}
         calib_session_store(s)
+        if s.get("preset_first"):
+            out = {**out, "sliced_with": s["presets"]}
+        if sheet:
+            out["range_note"] = f"range of the data sheet ({sheet[0]:g}-{sheet[1]:g} deg C); start / end give another one"
     return {**out, "step": test}
 
 
@@ -11428,6 +11486,8 @@ def calib_session_read(s, z=None, tile=None, test=None, values=None, file=None):
     s["history"].append({"step": test, "z": z, "tile": tile, **({"readings": list(readings)} if readings else {}), "values": values, "test": Path(built["file"]).name, "date": rec["date"]})
     calib_session_store(s)
     out = {**r_, "step": test, "stored": True, "outdated": changed, "next": calib_next(s)}
+    if s.get("preset_first"):
+        out["preset_update"] = calib_preset_sync(s, f"{test} test")
     if built.get("adopted"):
         out["taken_over"] = "test built outside the calibration: it was sliced with its own settings, not with the results so far"
     return out
@@ -11494,7 +11554,8 @@ def calib_view(s):
            "steps": steps, "progress": f"{sum(x['status'] in ('done', 'skipped') for x in steps)} of {len(steps)}", "updated": s["updated"]}
     nxt = calib_next(s)
     if nxt is None:
-        out["next"] = "all tests done: calibration_finish shows before / after and creates the preset"
+        out["next"] = ("all tests done: calibration_finish checks the preset with a control print and makes it its final version" if s.get("preset_first") else
+                       "all tests done: calibration_finish shows before / after and creates the preset")
     elif nxt in s["tests"]:
         out["next"] = f"print {nxt} (only after the user's OK) and look at it, then calibration_result"
         made = Path(s["tests"][nxt]["file"] + ".json")
@@ -11505,6 +11566,15 @@ def calib_view(s):
         out["next"], out["why"] = f"calibration_cycle(action='build') makes the {nxt} test", CALIB_WHY[nxt]
     if s.get("preset"):
         out["preset"] = s["preset"]
+    if s.get("preset_first"):
+        out["preset_first"] = {"filament_preset": s["filament"], "version": s.get("preset_version"),
+                               **{k: v for k, v in s.get("presets", {}).items() if k != "filament"},
+                               "note": "every result is written into this filament preset (new version, old file kept); the tests are sliced with the printer and "
+                                       "print preset selected in PrusaSlicer and this filament preset as it is saved"}
+        if s.get("preset_warning"):
+            out["preset_warning"] = s["preset_warning"] + " (tell the user before building a test)"
+        if s.get("preset_pending"):
+            out["preset_pending"] = s["preset_pending"] + " (the result is safe in the calibration; the preset gets it before the next test)"
     if s.get("like"):
         level = CALIB_LEVELS[s["level"]]
         out["like"] = s["like"]
@@ -11594,6 +11664,10 @@ def calibration_finish(name=None, base=None, confirm=False, filament=None, spool
     """Before / after of the session and, with confirm, the new filament preset (default: a copy of the
     filament's own preset), checked with a sliced control print. spool = tracked spool that gets it."""
     s = calib_pick(filament)
+    if s.get("preset_first"):  # the calibration's own preset becomes the final version, no second preset
+        if name or base:
+            raise ValueError("this calibration works on its own filament preset: name / base are not used, the preset itself gets the final version")
+        return calib_preset_finish(s, confirm, spool, base_dir)
     found = calib_found(s)
     keys = (*CALIB_VALUES[:3], "pressure_advance", *(k for k in CALIB_VALUES[3:] if k in found))
     values = {k: found[k] for k in keys if k in found}
@@ -11656,6 +11730,394 @@ def calibration_finish(name=None, base=None, confirm=False, filament=None, spool
         if spool is not None:
             out["spool"] = spool_save(spool=spool, profile=name)["spool"]
     return out
+
+
+# =============================================================================================
+# Calibration preset (v2.7.3): the filament preset comes first and grows with the calibration
+# =============================================================================================
+# A calibration starts with a NEW filament preset: a complete copy of a base filament of the same type with the
+# values of the maker's data sheet. Each state has a version line in the preset's notes (PRESET_VERSIONS), so
+# the file itself says how far it is; 1.0.0 = calibrated. What was given is also kept next to the calibration
+# sessions (PRESET_DIR/<name>.json): the ranges are the limits of the later tests.
+
+
+def notes_plain(cfg):
+    """Filament notes of a preset as plain text (ini notation undone)."""
+    t = str(cfg.get("filament_notes", "")).strip()
+    t = t[1:-1] if len(t) > 1 and t[0] == t[-1] == '"' else t
+    return re.sub(r"\\(.)", lambda mt: "\n" if mt.group(1) == "n" else mt.group(1), t)
+
+
+def preset_versions(notes):
+    """[{version, date, text}] of the version lines in filament notes, oldest first. The last one counts."""
+    out = []
+    for ln in str(notes).splitlines():
+        mt = re.match(re.escape(PRESET_VERSION_LINE) + r"(\d+\.\d+\.\d+), (\d{4}-\d{2}-\d{2}): (.*)$", ln.strip())
+        if mt:
+            out.append({"version": mt.group(1), "date": mt.group(2), "text": mt.group(3)})
+    return out
+
+
+def preset_data_values(data, cfg):
+    """(changes in GUI notation, texts for the notes, ranges, warnings) from the fields of a data sheet.
+    A range keeps the value of the base preset when it lies inside (the base is tuned for its nozzle), else it
+    takes the nearest limit; without a number in the base, the middle (rounded to PRESET_TEMP_STEP). The first
+    layer keeps the distance it has in the base preset, but stays inside the range."""
+    data = dict(data or {})
+    known = {*PRESET_DATA, "type", "drying", "settings", *(f"{r}{e}" for r in PRESET_RANGES for e in ("", "_min", "_max"))}
+    if set(data) - known:
+        raise ValueError(f"unknown data sheet field(s): {', '.join(sorted(set(data) - known))}; known: {', '.join(sorted(known))}")
+    one = lambda key: str(cfg.get(key, "")).split(",")[0].strip()
+    changes, told, ranges, warn = {}, [], {}, []
+    for field, (key, first, word) in PRESET_RANGES.items():
+        lo, hi = (data.get(f"{field}_min", data.get(field)), data.get(f"{field}_max", data.get(field)))
+        if lo is None and hi is None:
+            continue
+        lo, hi = (to_float(v, f"{field} temperature") for v in (hi if lo is None else lo, lo if hi is None else hi))
+        if not 0 <= lo <= hi <= CALIB_MAX_TEMP:
+            raise ValueError(f"{field} temperature: {lo:g}-{hi:g} deg C is not a range of 0-{CALIB_MAX_TEMP}")
+        own = float(one(key)) if re.fullmatch(r"[\d.]+", one(key)) else None
+        value = min(hi, max(lo, math.floor((lo + hi) / 2 / PRESET_TEMP_STEP + 0.5) * PRESET_TEMP_STEP if own is None else own))
+        changes[key] = f"{value:g}"
+        text_ = f"{word} {value:g} deg C" if hi == lo else f"{word} {lo:g}-{hi:g} deg C (" + (
+            f"set {value:g}" if own is None else f"base value {value:g} kept" if own == value else f"set {value:g}, the base has {own:g}")
+        if own is not None and re.fullmatch(r"[\d.]+", one(first)):
+            start = min(hi, max(lo, value + float(one(first)) - own))
+            changes[first] = f"{start:g}"
+            text_ += f", first layer {start:g}" if start != value else ""
+        told.append(text_ + (")" if hi > lo else ""))
+        ranges[key] = [lo, hi]
+    for field, (key, unit) in PRESET_DATA.items():
+        if data.get(field) is not None:
+            v = to_float(data[field], field)
+            changes[key] = f"{v:g}"
+            told.append(f"{field.replace('_', ' ')} {v:g} {unit}")
+    if data.get("drying"):
+        told.append("drying: " + " ".join(str(data["drying"]).split())[:120])
+    for k, v in (data.get("settings") or {}).items():
+        changes[re.sub(r"\[0\]$", "", str(k))] = str(v)
+        told.append(f"{k} {v}")
+    kind = " ".join(str(data.get("type") or "").split())
+    if kind and kind.lower() != one("filament_type").lower():
+        warn.append(f"the data sheet says {kind}, the base is a {one('filament_type') or 'filament without type'} preset: cooling, speeds and "
+                    f"everything the data sheet does not name come from the base, so choose a base of the same type")
+    return changes, told, ranges, warn
+
+
+def preset_record(name):
+    """What calibration_preset kept for a filament preset (PRESET_DIR/<name>.json): data, ranges, versions. {} if none."""
+    want = _safe_name(name).lower()
+    for f in sorted(PRESET_DIR.glob("*.json")) if PRESET_DIR.exists() else []:
+        if f.stem.lower() == want:
+            try:
+                d = json.loads(f.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return {}
+            return d if isinstance(d, dict) else {}
+    return {}
+
+
+def calibration_preset(name, base, data=None, vendor=None, colour=None, source=None, confirm=False, base_dir=None):
+    """NEW filament preset for a calibration: complete copy of base + the values of a data sheet = version
+    0.1.0 (without data 0.0.1). Without confirm only the plan. Never overwrites or changes a preset."""
+    root = Path(base_dir) if base_dir else Path(os.environ.get("APPDATA", "")) / "PrusaSlicer"
+    cfg = full_filament(base, root)[0]
+    changes, told, ranges, warn = preset_data_values(data, cfg)
+    if vendor:
+        changes["filament_vendor"] = " ".join(str(vendor).split())
+    colour = " ".join(str(colour or "").split())
+    if re.fullmatch(r"#[0-9A-Fa-f]{6}", colour):
+        changes["filament_colour"] = colour
+    elif colour:
+        told.append(f"colour {colour[:40]}")
+    old = notes_plain(cfg)
+    before = preset_versions(old)
+    version = PRESET_VERSIONS["data" if data or before else "blank"]
+    if before:
+        told.insert(0, f"copy of '{base}' at v{before[-1]['version']}, its values are taken over until they are verified")
+        ranges = {**preset_record(base).get("ranges", {}), **ranges}  # the data sheet of the base still sets the limits
+    src = " ".join(str(source or "").split())[:200]
+    text_ = (f"data sheet{f' ({src})' if src else ''}: " if data else "") + "; ".join(told) if data or before else f"copy of '{base}', no data yet"
+    line = f"{PRESET_VERSION_LINE}{version}, {time.strftime('%Y-%m-%d')}: {text_}"
+    p = filament_preset_create(name, base, changes, (old + "\n" if old else "") + line, confirm, base_dir)
+    if not p.get("ok"):
+        return p
+    out = {**p, "version": version, "version_line": line, "ranges": ranges}
+    if warn:
+        out["warnings"] = warn
+    if not confirm:
+        return out
+    PRESET_DIR.mkdir(parents=True, exist_ok=True)
+    rec = PRESET_DIR / f"{_safe_name(p['name'])}.json"
+    rec.write_text(json.dumps({"name": p["name"], "base": base, "created": time.strftime("%Y-%m-%d %H:%M"), "source": src, "data": data or {},
+                               "ranges": ranges, "versions": [{"version": version, "date": time.strftime("%Y-%m-%d"), "text": text_}]},
+                              indent=1, ensure_ascii=False), encoding="utf-8")
+    return {**out, "record": str(rec), "next": f"calibration_cycle(action='start', filament='{p['name']}') starts its calibration; the printer "
+            "and print preset come from the selection in PrusaSlicer"}
+
+
+def preset_first(filament=None, base_dir=None):
+    """{name, version, file} when the filament preset (default: the one selected in PrusaSlicer) is one of the
+    user's own with a SliceMate version line (made by calibration_preset), else None."""
+    root = Path(base_dir) if base_dir else Path(os.environ.get("APPDATA", "")) / "PrusaSlicer"
+    try:
+        name = str(filament or selected_presets(root)["filament"]).strip()
+        hit = next((f for f in (root / "filament").glob("*.ini") if f.stem.lower() == name.lower()), None)
+        vs = preset_versions(notes_plain(full_filament(hit.stem, root)[0])) if hit else []
+    except (OSError, ValueError):
+        return None
+    return {"name": hit.stem, "version": vs[-1]["version"], "file": str(hit)} if vs else None
+
+
+def preset_first_config(name, base_dir=None):
+    """Settings file for the tests of a preset-first calibration: the printer and print preset that are
+    selected in PrusaSlicer and the filament preset <name> as it is saved now."""
+    return selected_config(base_dir, True, filament=name, out=PRESET_DIR / f"{_safe_name(name)}_settings.ini")
+
+
+def preset_nozzle_note(cfg, nozzle_mm, high_flow):
+    """Text when a filament preset's own condition names another nozzle than the printer preset has, else None.
+    Only the plain forms nozzle_diameter[0]==X and [!]nozzle_high_flow[0] are read; anything else says nothing."""
+    cond = str(cfg.get("compatible_printers_condition", ""))
+    sizes = sorted({float(x) for x in re.findall(r"nozzle_diameter\[0\]\s*==\s*(\d+(?:\.\d+)?)", cond)})
+    flow = re.search(r"(!\s*)?nozzle_high_flow\[0\]", cond)
+    wrong_size = bool(sizes) and not any(abs(x - nozzle_mm) < 1e-6 for x in sizes)
+    wrong_flow = flow is not None and high_flow is not None and bool(flow.group(1)) == bool(high_flow)
+    if not (wrong_size or wrong_flow):
+        return None
+    made = (" / ".join(f"{x:g}" for x in sizes) + " mm " if sizes else "") + ("" if flow is None else "standard flow " if flow.group(1) else "high flow ")
+    return (f"the filament preset is made for a {made}nozzle, the printer preset selected in PrusaSlicer has {nozzle_mm:g} mm"
+            f"{' high flow' if high_flow else ''}: select the matching printer preset, or make the filament preset from a base for this nozzle")
+
+
+def calib_preset_refresh(s, base_dir=None):
+    """Preset-first calibration: take the settings of the next test from the presets as they are saved now (printer
+    and print preset selected in PrusaSlicer, the calibration's own filament preset). Returns the reason when
+    that cannot be done, None when it is done."""
+    own = preset_first(s["filament"], base_dir)
+    if own is None:
+        return f"the filament preset '{s['filament']}' is not in PrusaSlicer's folder any more, or its notes lost the SliceMate version line"
+    try:
+        base = preset_first_config(own["name"], base_dir)
+    except (OSError, ValueError) as e:
+        return f"the presets selected in PrusaSlicer could not be read: {e}"
+    cfg, _ = read_config_file(base)
+    one = lambda key: str(cfg.get(key, "")).split(",")[0].strip().strip('"')
+    nozzle, hf = to_float(one("nozzle_diameter") or 0.4, "nozzle_diameter"), {"1": True, "0": False}.get(one("nozzle_high_flow"))
+    if abs(nozzle - s["nozzle_mm"]) > 1e-6 or bool(hf) != bool(s["high_flow"]):
+        return (f"the printer preset selected in PrusaSlicer ('{one('printer_settings_id')}') has a {nozzle:g} mm{' high flow' if hf else ''} nozzle, "
+                f"this calibration is for {s['nozzle_mm']:g} mm{' high flow' if s['high_flow'] else ''}: select its printer preset in PrusaSlicer first")
+    p = calib_session_file(s["filament"], s["nozzle_mm"], s["high_flow"])
+    s["config"] = ini_profile(p.stem, str(base), validate=False, out_dir=p.parent)["file"]
+    s["presets"], s["preset_version"] = {k: one(f"{k}_settings_id") for k in PRESET_KINDS}, own["version"]
+    root = Path(base_dir) if base_dir else Path(os.environ.get("APPDATA", "")) / "PrusaSlicer"
+    note = preset_nozzle_note(full_filament(own["name"], root)[0], nozzle, hf)
+    s.pop("preset_warning", None)
+    if note:
+        s["preset_warning"] = note
+    return None
+
+
+def slicer_open():
+    """Is a PrusaSlicer main window open? It reads presets only when it starts and writes them back when the
+    user saves one, so a preset must not be changed underneath it."""
+    try:
+        return bool(Slicer._windows())
+    except Exception:
+        return False
+
+
+def preset_final(version):
+    """True for a version that calibration_finish set: 1.0.0, 1.1.0 ... (a change afterwards gives 1.0.1)."""
+    a, _, c = (int(x) for x in str(version).split("."))
+    return a >= 1 and c == 0
+
+
+def preset_next_version(versions, final=False):
+    """Version after the last line of preset_versions: a calibration step raises the last number (a blank copy
+    starts at 0.1.1), the finish gives PRESET_VERSIONS['final'] and after that the next middle number."""
+    a, b, c = (int(x) for x in (versions[-1]["version"] if versions else PRESET_VERSIONS["blank"]).split("."))
+    if final:
+        return PRESET_VERSIONS["final"] if a == 0 else f"{a}.{b + 1}.0"
+    return "0.1.1" if (a, b) == (0, 0) else f"{a}.{b}.{c + 1}"
+
+
+def filament_preset_update(name, changes, text_, pressure_advance=None, final=False, base_dir=None):
+    """Change a filament preset that calibration_preset made (it has a version line; no other preset is ever
+    changed): changes in GUI notation, pressure_advance = (value, nozzle mm, high flow) as one line of the start
+    G-code, text_ = what the new version line says. The file before the change is kept in PRESET_VERSIONS_DIR,
+    the new one is checked by PrusaSlicer's CLI first and replaces the old one in one step. Not while
+    PrusaSlicer is open."""
+    root = Path(base_dir) if base_dir else Path(os.environ.get("APPDATA", "")) / "PrusaSlicer"
+    own = preset_first(name, root)
+    if own is None:
+        raise ValueError(f"'{name}' is not a filament preset made by calibration_preset (no version line in its notes): it is not changed")
+    if slicer_open():
+        return {"ok": False, "close_prusaslicer": True, "error": "PrusaSlicer is open: it would not see the change and could write its old values back. "
+                "Ask the user to save the project and close PrusaSlicer, then repeat"}
+    path = Path(own["file"])
+    cfg = full_filament(own["name"], root)[0]
+    new, errors, diff = dict(cfg), [], {}
+    for k, v in (changes or {}).items():
+        ini, why = _preset_value(k, v, cfg)
+        if ini is None:
+            errors.append(f"{k}: {why}")
+        elif not _same_value(ini, cfg.get(k, "")):
+            new[k], diff[k] = ini, {"before": cfg.get(k), "new": ini}
+    if errors:
+        return {"ok": False, "errors": errors}
+    expect = {k: d["new"] for k, d in diff.items()}
+    if pressure_advance is not None:
+        new["start_filament_gcode"], added = add_pressure_advance(cfg.get("start_filament_gcode"), *pressure_advance)
+        if new["start_filament_gcode"] != cfg.get("start_filament_gcode"):
+            diff["pressure_advance"] = {"new": pressure_advance[0], "line": added}
+            expect["start_filament_gcode"] = new["start_filament_gcode"]
+    notes = notes_plain(cfg)
+    versions = preset_versions(notes)
+    version = preset_next_version(versions, final)
+    line = f"{PRESET_VERSION_LINE}{version}, {time.strftime('%Y-%m-%d')}: {' '.join(str(text_).split())}"
+    t = (notes + "\n" + line).replace("\\", "\\\\").replace('"', '\\"').replace("\r", "").replace("\n", "\\n")
+    new["filament_notes"] = f'"{t}"'
+    body = f"# generated by SliceMate-mcp {VERSION} on {time.strftime('%Y-%m-%d at %H:%M:%S')}\n" + "".join(f"{k} = {new[k]}\n" for k in sorted(new))
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        probe = Path(td) / "preset.ini"
+        probe.write_text(body, encoding="utf-8", newline="\n")
+        chk = validate_ini(probe, expect)
+    if not chk.get("ok") and not chk.get("skipped"):
+        return {"ok": False, "error": "PrusaSlicer did not accept the changed preset: nothing written", "validation": chk, "changes": diff}
+    PRESET_VERSIONS_DIR.mkdir(parents=True, exist_ok=True)
+    keep = PRESET_VERSIONS_DIR / f"{_safe_name(own['name'])}_v{own['version']}_{time.strftime('%Y%m%d_%H%M%S')}.ini"
+    n = 1
+    while keep.exists():  # two changes within one second
+        n += 1
+        keep = keep.with_name(f"{keep.stem.split('__')[0]}__{n}.ini")
+    shutil.copy2(path, keep)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(body, encoding="utf-8", newline="\n")
+    os.replace(tmp, path)
+    rec = preset_record(own["name"]) or {"name": own["name"], "versions": []}
+    rec.setdefault("versions", []).append({"version": version, "date": time.strftime("%Y-%m-%d"), "text": " ".join(str(text_).split()), "before": keep.name})
+    PRESET_DIR.mkdir(parents=True, exist_ok=True)
+    (PRESET_DIR / f"{_safe_name(own['name'])}.json").write_text(json.dumps(rec, indent=1, ensure_ascii=False), encoding="utf-8")
+    return {"ok": True, "name": own["name"], "version": version, "version_before": own["version"], "changes": diff, "file": str(path),
+            "before_kept": str(keep), "validation": chk, "version_line": line}
+
+
+def calib_preset_sync(s, why, base_dir=None):
+    """Preset-first calibration: write the valid results of the session into its filament preset where the
+    preset still has other values (new version, old file kept). The first layer temperature keeps its distance
+    to the temperature. Nothing differs = nothing written. A failure (PrusaSlicer open, value refused) is kept
+    in the session as 'preset_pending' and tried again before the next test."""
+    root = Path(base_dir) if base_dir else Path(os.environ.get("APPDATA", "")) / "PrusaSlicer"
+    own = preset_first(s["filament"], root)
+    if own is None:
+        out = {"ok": False, "error": f"the filament preset '{s['filament']}' is not in PrusaSlicer's folder any more, or its notes lost the SliceMate version line"}
+    else:
+        cfg = full_filament(own["name"], root)[0]
+        num = lambda key: str(cfg.get(key, "")).split(",")[0].strip().rstrip("%")
+        differs = lambda key, v: not re.fullmatch(r"-?\d*\.?\d+", num(key)) or abs(float(num(key)) - v) > 1e-9
+        found, changes, told, pa = calib_found(s), {}, [], None
+        for k in CALIB_VALUES:
+            if k in found and differs(k, found[k]):
+                changes[k] = f"{found[k]:g}" + ("%" if "shrinkage" in k else "")
+                told.append(f"{k.replace('filament_', '').replace('_', ' ')} {changes[k]}")
+                if k == "temperature" and re.fullmatch(r"\d*\.?\d+", num(k)) and re.fullmatch(r"\d*\.?\d+", num("first_layer_temperature")):
+                    first = min(CALIB_MAX_TEMP, found[k] + float(num("first_layer_temperature")) - float(num(k)))
+                    changes["first_layer_temperature"] = f"{first:g}"
+                    told.append(f"first layer {first:g}")
+        if "pressure_advance" in found:
+            hf = s["high_flow"]
+            now = active_pressure_advance("preset.ini", {**cfg, "nozzle_diameter": f"{s['nozzle_mm']:g}", "nozzle_high_flow": "" if hf is None else "1" if hf else "0"})
+            if now is None or abs(now - found["pressure_advance"]) > 1e-9:
+                pa = (found["pressure_advance"], s["nozzle_mm"], hf)
+                told.append(f"pressure advance {found['pressure_advance']:g} ({s['nozzle_mm']:g} mm{' high flow' if hf else ''} nozzle)")
+        if not told:
+            out = {"ok": True, "version": own["version"], "changes": {}, "note": "the preset already has the results"}
+        else:
+            late = [st for st, state in calib_steps(s) if state == "outdated"]
+            out = filament_preset_update(own["name"], changes, f"{why}: " + ", ".join(told) + (f"; now outdated, test again: {', '.join(late)}" if late else ""),
+                                         pa, False, base_dir)
+    if out.get("ok"):
+        s.pop("preset_pending", None)
+        s["preset_version"] = out["version"]
+    else:
+        s["preset_pending"] = out.get("error") or "; ".join(out.get("errors", []))
+    calib_session_store(s)
+    return out
+
+
+def calib_preset_finish(s, confirm=False, spool=None, base_dir=None):
+    """End of a preset-first calibration: every step of the level done or left out, the preset has the results,
+    a sliced control print contains them: then the preset becomes PRESET_VERSIONS['final'] (after a later
+    change 1.1.0 ...). No second preset is created."""
+    root = Path(base_dir) if base_dir else Path(os.environ.get("APPDATA", "")) / "PrusaSlicer"
+    found = calib_found(s)
+    keys = (*CALIB_VALUES[:3], "pressure_advance", *(k for k in CALIB_VALUES[3:] if k in found))
+    num = lambda v: None if v in (None, "") else float(v)
+    out = {"filament": s["filament"], "nozzle": calib_view(s)["nozzle"],
+           "results": [{"setting": k, "before": num(s["before"].get(k)), "after": found.get(k, "unchanged")} for k in keys]}
+    if "ironing" in found:
+        out["print_settings"] = {k: found[k] for k in ("ironing", "ironing_speed", "ironing_flowrate")}
+        out["print_settings_note"] = "ironing belongs to the print settings: apply with set_settings if wanted"
+    if "z_offset" in found:
+        out["printer_settings"] = {"z_offset": found["z_offset"]}
+        out["printer_settings_note"] = "from the first layer test; belongs to the printer settings (General > Z offset): apply with set_settings if wanted"
+    own = preset_first(s["filament"], root)
+    if own is None:
+        return {**out, "ok": False, "error": f"the filament preset '{s['filament']}' is not in PrusaSlicer's folder any more, or its notes lost the SliceMate version line"}
+    versions = preset_versions(notes_plain(full_filament(own["name"], root)[0]))
+    target = preset_next_version(versions, True)
+    out["version"] = {"now": own["version"], "after": target}
+    states = calib_steps(s)
+    missing = [f"{st} ({'taken over, not tested' if state == 'copied' else state})" for st, state in states if state not in ("done", "skipped")]
+    if missing:
+        return {**out, "ok": False, "error": f"version {target} needs every step of level '{s['level']}': still to do: {', '.join(missing)}. "
+                "Finish them, or leave one out with calibration_cycle(action='skip') when the user wants that"}
+    if not any(k in found for k in keys):
+        return {**out, "ok": False, "error": "no result yet: nothing to check"}
+    if spool is not None:
+        find_spool(load_spools(), spool)  # a wrong name must not be found out after the preset is written
+    if not confirm:
+        if preset_final(own["version"]) and not s.get("preset_pending") and s.get("preset") == own["name"] and s.get("preset_final") == own["version"]:
+            return {**out, "ok": True, "version": own["version"], "note": f"the preset is version {own['version']} already and nothing changed since"}
+        return {**out, "ok": True, "needs_confirmation": True,
+                "note": f"nothing written yet: show the table and ask. With confirm=true a control print is sliced and checked for the values, then the "
+                        f"preset becomes version {target}; no other preset is created"}
+    up = calib_preset_sync(s, "results of the calibration", base_dir)
+    if not up.get("ok"):
+        return {**out, **up}
+    why = calib_preset_refresh(s, base_dir)
+    if why:
+        return {**out, "ok": False, "error": why}
+    cfg = full_filament(own["name"], root)[0]
+    ctl = calib_control(s, cfg, {k: found[k] for k in keys if k in found})
+    if not ctl.get("ok"):
+        return {**out, **ctl, "error": f"{ctl.get('error')}: the preset stays version {s.get('preset_version')}"}
+    left = [st for st, state in states if state == "skipped"]
+    told = ", ".join(f"{k.replace('filament_', '').replace('_', ' ')} {found[k]:g}{'%' if 'shrinkage' in k else ''}" for k in keys if k in found)
+    hf = " high flow" if s["high_flow"] else ""
+    fin = filament_preset_update(own["name"], {}, f"calibrated (level {s['level']}, {s['nozzle_mm']:g} mm{hf} nozzle, control print checked): {told}"
+                                 + (f"; left out: {', '.join(left)}" if left else ""), None, True, base_dir)
+    if not fin.get("ok"):
+        return {**out, **fin, **{k: v for k, v in ctl.items() if k != "ok"}}
+    s["preset"], s["preset_version"], s["preset_final"] = own["name"], fin["version"], fin["version"]
+    calib_session_store(s)
+    out = {**out, **fin, **{k: v for k, v in ctl.items() if k != "ok"},
+           "note": f"'{own['name']}' is version {fin['version']} now: calibrated. PrusaSlicer shows the values after its next start; the control print can be printed as a last test"}
+    if spool is not None:
+        out["spool"] = spool_save(spool=spool, profile=own["name"])["spool"]
+    return out
+
+
+def preset_calibration_note(filament, file):
+    """Text for the pre-print check when the file's filament preset is one made by calibration_preset whose
+    calibration is not finished; None otherwise, and for a calibration test (it has a step list next to it)."""
+    own = preset_first(filament) if filament else None
+    if own is None or preset_final(own["version"]) or Path(str(file) + ".json").exists():
+        return None
+    return (f"'{own['name']}' is version {own['version']}: its calibration is not finished (calibration_cycle shows what is open; "
+            f"{PRESET_VERSIONS['final']} or a later x.y.0 = calibrated)")
 
 
 # =============================================================================================
@@ -11756,6 +12218,8 @@ def patuner_results(hours=24, filament=None, apply=False, runs=3):
         s["results"]["pressure_advance_fine"] = {"status": "skipped", "values": {}, "reason": "measured with the load cell (PATuner)"}
         s["tests"].pop("pressure_advance_fine", None)
     calib_session_store(s)
+    if s.get("preset_first"):
+        out["preset_update"] = calib_preset_sync(s, "measured with PATuner")
     out.update(stored=stored, outdated=[st for st in dict.fromkeys(outdated) if s["results"].get(st, {}).get("status") == "outdated"], session=calib_view(s))
     if "temperature" in CALIB_LEVELS[s["level"]] and s["results"].get("temperature", {}).get("status") != "done":
         out["note"] = "the temperature test of this calibration is still open: a new temperature makes these two values outdated, read PATuner again then"
@@ -13042,7 +13506,9 @@ def build_server():
                                step: float | None = None, like: str | None = None) -> dict:
         """Guided filament calibration, test after test, each one printed with the results so far; one session per
         filament and nozzle, can be continued days later. action: status (where are we, what is next), start (new
-        or continue; settings from the newest export or config; level = quick: temperature + pressure advance,
+        or continue; settings from the presets selected in PrusaSlicer or config; filament = a preset made with calibration_preset:
+        then every test is sliced with the selected printer and print preset and this filament preset as it is saved, see
+        preset_first in the answer; level = quick: temperature + pressure advance,
         standard: + max flow + flow, thorough: + finer pressure advance and flow + ironing, complete: + retraction and shrinkage; or one
         single test by its name: temperature, max_flow, pressure_advance, flow, ironing, retraction, shrinkage, first_layer; complete also ends with
         first_layer). Same filament in another colour: start with like = filament of the finished calibration (same nozzle): its results are taken
@@ -13066,8 +13532,33 @@ def build_server():
         user's own observation, never a guess. stored=false: the best value was at the end of the range, build the
         test again. outdated = results that no longer fit and need a new test. session.next = what comes next.
         file = only for a test that was built with calibration_build outside the session and printed (error
-        'no test built' with test_files): its path; it must be for the same filament and nozzle."""
+        'no test built' with test_files): its path; it must be for the same filament and nozzle.
+        preset_update (calibration of a preset made by calibration_preset): the result was written into that filament
+        preset as its next version, tell the user the version; ok=false with close_prusaslicer: the result is kept, ask
+        the user to save the project and close PrusaSlicer, the preset gets it before the next test."""
         return calibration_result(z, tile, test, filament, values, file)
+
+    @mcp.tool(name="calibration_preset")
+    @graceful
+    def calibration_preset_tool(name: str, base: str, data: dict | None = None, vendor: str | None = None, colour: str | None = None,
+                                source: str | None = None, confirm: bool = False) -> dict:
+        """First step for a NEW filament: creates its own filament preset as a complete copy of base (a generic or
+        similar filament of the SAME type for this printer and nozzle, exact name, see filament_search) with the
+        values of the maker's data sheet = version 0.1.0; without data version 0.0.1 (blank copy). The calibration
+        then works on this preset. name = e.g. 'Maker Type Colour @printer nozzle'. data = only what the data
+        sheet or the user really says, never a guess: nozzle_min / nozzle_max and bed_min / bed_max (deg C; the
+        base's value stays when it lies inside the range, else the nearest limit is set; the first layer keeps its
+        distance; one value: nozzle / bed),
+        density (g/cm3), diameter (mm), cost_per_kg, spool_weight (g), max_flow (mm3/s), chamber (deg C), drying
+        (text, for the notes), type (compared with the base, warning if different), settings = {filament
+        setting: GUI value} for anything else. vendor = maker; colour = '#RRGGBB' (preview colour) or a name (notes
+        only); source = name or address of the data sheet. Without confirm only the plan: show the values and the
+        version line, ask, then confirm=true. Checked by PrusaSlicer's CLI, never overwrites or changes a preset;
+        the version and what was given stand in the preset's notes. PrusaSlicer shows it after its next start.
+        Then calibration_cycle(action='start', filament=name): every result is written into this preset (0.1.1,
+        0.1.2 ...) and calibration_finish makes it 1.0.0. PrusaSlicer should stay closed during the calibration:
+        it reads presets only at its start."""
+        return calibration_preset(name, base, data, vendor, colour, source, confirm)
 
     @mcp.tool(name="calibration_finish")
     @graceful
@@ -13078,7 +13569,10 @@ def build_server():
         confirm=true. Pressure advance is added as one line at the end of the filament's start G-code and only
         works for the calibrated nozzle. Before writing, a control block is sliced and checked for the values; its
         G-code (control_print) can be printed as a last test. No existing preset is changed. spool = tracked spool
-        (id / name) that gets the preset. PrusaSlicer shows the preset after its next start."""
+        (id / name) that gets the preset. PrusaSlicer shows the preset after its next start.
+        Calibration of a preset made by calibration_preset: no new preset; every step must be done or left out, then
+        with confirm=true the control print is checked and that preset itself becomes version 1.0.0 (name / base are
+        not used); a later change gives 1.0.1 and the next finish 1.1.0."""
         return calibration_finish(name, base, confirm, filament, spool)
 
     @mcp.tool(name="patuner_results")
@@ -13381,6 +13875,10 @@ def cli(args):
                     r = calibration_result(**kv)
                 elif args[1] == "finish":  # calib finish [name="..."] [--confirm]
                     r = calibration_finish(confirm="--confirm" in args, **kv)
+                elif args[1] == "preset":  # calib preset "Maker PLA White" "Generic PLA @COREONE HF0.6" nozzle_min=200 nozzle_max=230 [vendor=..] [colour=..] [--confirm]
+                    kv = dict(a.split("=", 1) for a in args[4:] if "=" in a)
+                    top = {k: kv.pop(k) for k in ("vendor", "colour", "source") if k in kv}
+                    r = calibration_preset(args[2], args[3], kv or None, confirm="--confirm" in args, **top)
                 elif args[1] == "report":  # calib report [filament=...]
                     r = calibration_report(**kv)
                 elif args[1] == "patuner":  # calib patuner [hours=24] [filament=...] [--apply]

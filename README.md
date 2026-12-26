@@ -1,4 +1,4 @@
-# SliceMate-mcp v2.7.2 for PrusaSlicer
+# SliceMate-mcp v2.7.3 for PrusaSlicer
 
 A local MCP server that lets Claude read and change settings **live in the project currently open in [PrusaSlicer 2.9.8](https://github.com/prusa3d/PrusaSlicer/releases/tag/version_2.9.8)** on Windows. It also switches presets and runs menu commands, with a reference manual for every setting.
 
@@ -93,7 +93,7 @@ The printer connection is optional and off by default. No telemetry. Network acc
 | `downloads\printables\` | Files from `printables_download` (on request), one folder per model | the server |
 | `slices/` | G-code from `slice_file`, project copies from `project_edit` / `layer_ranges_project`, plates (`.3mf`, optional `.gcode`) from `plate_build`; new name per run | the server |
 | `profiles/` | Generated PrusaSlicer `.ini` files (`ini_profile`); you load them in PrusaSlicer | the server |
-| `calibration/` | Test G-codes with their step lists (`.json`), running calibrations in `sessions/`, reports in `reports/` | the server |
+| `calibration/` | Test G-codes with their step lists (`.json`), running calibrations in `sessions/`, reports in `reports/`, what `calibration_preset` was given in `presets/` and the preset files from before each change in `presets/versions/` | the server |
 | `models/` | Parts from `model_cut` / `model_split`, one folder per run | the server |
 | `spools.json` | Tracked spools (`spools.json.bak` = version before the last change) | the server |
 | `recipes/` | Named value sets, one JSON per name (`recipe_save`); `strong-part` included | server / hand |
@@ -219,9 +219,10 @@ Restart the Claude app after every code change. The server log is at
 | `prusaslicer_window` | List the open PrusaSlicer windows or choose the one the tools work with (`prusaslicer_status` shows `other_windows`) |
 | `calibration_build` | Ready-to-print test G-code in `calibration\`: `max_flow` (tower, 15-35 mm3/s in 2.5 steps), `temperature` (bridges, overhangs, stringing gap), `retraction` (two posts, seven retraction lengths, against hairs), `shrinkage` (L-shaped part for a caliper, X, Y and Z), `pressure_lines` (numbered lines on the bed for pressure advance, range by nozzle), `pressure_advance` (the same as a tower), `flow_tiles` (tiles with -6 to +6 % filament, no scale needed; the quick test), `flow_blocks` (the precise test for the same value: 5 mm solid blocks on rafts, printed one after another with the head clearance between them, 5 % steps, `step=2` for the fine run), `first_layer` (one-layer tiles with -10 to +10 % filament; the nozzle height is never changed) or `ironing` (up to 9 tiles, speed x flow). Uses the settings of a G-code / .3mf / .ini, refuses settings for another nozzle than the printer's, and measures every step in the finished file |
 | `calibration_read` | Turns what you saw or measured (height, line, tile, section, or the caliper values of the shrinkage test) into settings; max flow with 12 % safety margin (`CALIB_MARGIN`) |
+| `calibration_preset` | New filament: creates your own filament preset as a complete copy of a generic filament of the same type, with the values of the data sheet (temperatures, density ...). Plan first, `confirm=true` writes. Version 0.1.0 in its notes; its calibration then writes every result into it and ends with 1.0.0, see [below](#new-filament-the-preset-comes-first-since-273) |
 | `calibration_cycle` | Guided calibration of a filament, see [below](#guided-filament-calibration): start, continue, build the next test, skip, restart. `like` = take over the results of another filament (same filament in a new colour) |
 | `calibration_result` | Enter what you saw on the printed test; says what comes next and which older results no longer fit. `file` = a test you built with `calibration_build` outside the calibration and printed |
-| `calibration_finish` | Results before / after and, after your OK, a new filament preset, checked with a sliced control print |
+| `calibration_finish` | Results before / after and, after your OK, a new filament preset, checked with a sliced control print. For a preset made with `calibration_preset` no new one: that preset itself becomes version 1.0.0 |
 | `calibration_report` | One Markdown page per filament: values before / after, every test with its source, all readings; kept in `calibration\reports\` |
 | `patuner_results` | Pressure advance and max flow from a [PrusaPATuner](https://github.com/CNCKitchen/PrusaPATuner) that runs on this PC (newest saved runs). Read only; after your OK the values go into the calibration session, so these two need no test print |
 | `series_plan` | n pieces: plates, start times without night starts, filament, deadline in time or not, needed print time per plate; can wait for the running print. Read only |
@@ -283,6 +284,7 @@ uv run slicemate_mcp.py --cli calib max_flow temperature=225 config=part_0.6n.gc
 uv run slicemate_mcp.py --cli calib read z=31      # or tile=5
 uv run slicemate_mcp.py --cli calib cycle start level=quick   # then: calib cycle build | calib result z=31 (or tile=18) | calib cycle
 uv run slicemate_mcp.py --cli calib finish name="My ePLA 0.6" --confirm
+uv run slicemate_mcp.py --cli calib preset "Maker PLA White" "Generic PLA @COREONE HF0.6" nozzle_min=200 nozzle_max=230 vendor=Maker --confirm   # new filament: its own preset, version 0.1.0
 uv run slicemate_mcp.py --cli calib first_layer             # one-layer tiles; then: calib read tile=3
 uv run slicemate_mcp.py --cli calib patuner hours=24 [--apply]  # results of a running PrusaPATuner; --apply stores them in the session
 uv run slicemate_mcp.py --cli calib report                  # Markdown report of the last used calibration
@@ -325,6 +327,34 @@ uv run slicemate_mcp.py --cli pp part.gcode '[{"type": "pause", "z": 8.0, "messa
 ```
 
 ## Guided filament calibration
+
+### New filament: the preset comes first (since 2.7.3)
+
+For a filament that has no preset yet, the calibration starts with the preset and ends with the same one:
+
+1. Tell Claude the maker, the type and the colour, and upload the data sheet or name its values (temperatures, density and so on).
+2. `calibration_preset` shows a plan and, after your OK, creates your own filament preset: a complete copy of a generic filament of the same type for your printer and nozzle, with the data sheet values. Where the data sheet gives a range, the value of the base stays when it lies inside (it is tuned for the nozzle); otherwise the nearest limit is set.
+3. "Calibrate this filament" then works on this preset. Every test is sliced with the printer and print preset selected in PrusaSlicer and this filament preset as it is saved. The temperature test covers the range of the data sheet.
+4. Every result is written into the preset right away. The file from before each change is kept in `calibration\presets\versions\`.
+5. `calibration_finish` checks a sliced control print and makes the preset its final version. No second preset is created.
+
+The notes of the preset say how far it is:
+
+| Version | State |
+|---|---|
+| 0.0.1 | Blank copy of the base, no data yet |
+| 0.1.0 | Data sheet values are in |
+| 0.1.1, 0.1.2 ... | One per calibration result |
+| 1.0.0 | Every step done or left out, control print checked |
+| 1.0.1 ..., then 1.1.0 | Changed after the finish, then finished again |
+
+- **Keep PrusaSlicer closed during this calibration.** It reads presets only when it starts and would write its old values back. SliceMate does not change the preset while PrusaSlicer is open: the result stays in the calibration and is written before the next test.
+- Only presets made with `calibration_preset` are ever changed. System presets and your other presets are never touched; the calibration of one of those works as described below and creates a new preset at the end.
+- The pre-print check names a filament preset whose calibration is not finished.
+- A new colour of a calibrated filament: make its preset with `calibration_preset` and the calibrated preset as base. It starts at 0.1.0 again, with the values and the data sheet range taken over.
+- Tested with simulated calibrations and, with the real PrusaSlicer, on a copy of a preset folder (preset, temperature test, update, control print). A complete calibration printed this way is still to come.
+
+### Existing preset
 
 Export any model with your filament and nozzle once, then ask Claude: "Calibrate this filament". SliceMate then leads through the tests one by one:
 

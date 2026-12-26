@@ -1,6 +1,6 @@
-# SliceMate-mcp v2.7.2: Technical Documentation
+# SliceMate-mcp v2.7.3: Technical Documentation
 
-Documents v2.7.2. Sections marked "Added in" or "since" describe the version in which a part was introduced.
+Documents v2.7.3. Sections marked "Added in" or "since" describe the version in which a part was introduced.
 
 ## 1. Overview
 
@@ -8,7 +8,7 @@ SliceMate-mcp (formerly PrusaSlicer Live MCP) is a local Model Context Protocol 
 
 | Item | Value |
 | --- | --- |
-| Version | 2.7.2 |
+| Version | 2.7.3 |
 | Target | PrusaSlicer 2.9.8 with the interface set to English, FFF printers, Windows 11 26H2 64-bit |
 | Tested on | PrusaSlicer 2.9.8 (English) and Prusa CORE One+ Gen2, Windows 11 26H2, monitors at 216 DPI (5K) and 144 DPI. Other setups may work but are untested |
 | Transport | MCP over stdio, started by the Claude desktop app via `uv run` |
@@ -739,7 +739,7 @@ Models that are not watertight are refused. Limits: 600,000 triangles, straight 
 
 PrusaSlicer loads `%APPDATA%\PrusaSlicer\filament\*.ini` at its start and fills missing keys with built-in defaults. A new preset is therefore a complete copy: a user preset file as it is, or a system preset with its inheritance resolved and `inherits` set to it. Changes are converted from GUI notation. PrusaSlicer's CLI loads a temporary copy first; only then the file is created, in exclusive mode, so an existing preset cannot be overwritten.
 
-This is the only write into PrusaSlicer's own folders (user decision 2026-12-24).
+Until 2.7.2 this was the only write into PrusaSlicer's own folders (user decision 2026-12-24). Since 2.7.3 a calibration also updates the preset that `calibration_preset` made for it, and no other (4.63).
 
 ### 4.54 Restoring values after a comparison (fix in 2.3.0)
 
@@ -844,6 +844,26 @@ A second test for the extrusion multiplier, beside the quick flow tiles (4.x cal
 **Cross-check with the load cell (experimental).** The same print was started through PrusaPATuner's Live Map, which records the nozzle force (`loadcell_value`) and the head position. Evaluated by hand from that recording, median force in the middle layers of each block: 0.90 3225, 0.95 3655, 1.00 3979, 1.05 4464, 1.10 5065, preset 1.01 3956 (firmware units). Through the layers the force stayed flat up to 1.01, rose by about 8 % at 1.05 and by 35 % at 1.10: surplus only adds up when the block is overfilled. The force during fast travel moves showed the sensor baseline rising by about 700 units in the first 15 to 20 minutes and staying flat afterwards, so the first two blocks read too low without a correction. What this supports: the load cell can confirm a flow decision made by eye and flags overfilling of about 5 % or more. What it does not: it is one run on one printer, it cannot separate 1.00 from 1.01, too little material shows only weakly, and neither SliceMate nor PATuner evaluates blocks by itself. In that run the position stream started 35 minutes late (cause not found), so the first three blocks were separated by the repeating force pattern, not by position.
 
 **Limits.** Not sliced in the offline suite: PrusaSlicer is simulated there by a file with rafts and parts at the computed places. Checked once with a real slice (PrusaSlicer 2.7.2 for Linux, the author's presets for a 0.6 mm nozzle, start G-code replaced because that version does not parse it): 5 blocks, 77.6 mm between two parts, rafts 4.8 mm inside the bed, printed in the order 1 to 5, 29 layers each, about 41 min and 26 g (before the reference block was added). With every slice, the self-check of the finished file confirms raft, amounts and sequence. A single small block prints short layers, so the slicer's cooling slowdown can act; that is the same for all blocks. Time and filament are several times those of the tiles.
+
+### 4.63 Preset first (2.7.3)
+
+**Idea.** Until 2.7.2 a calibration kept its results in the session and wrote one new preset at the end. For a new filament the order is now the other way round: the filament preset is made first and is the only source of the filament settings; the session is the journal.
+
+**Creating (`calibration_preset`).** `filament_preset_create` writes a complete copy of the base with the values of the data sheet (`preset_data_values`): single values (`PRESET_DATA`), temperature ranges (`PRESET_RANGES`) and free settings. A range keeps the base's value when it lies inside, else the nearest limit; without a number in the base, the middle rounded to `PRESET_TEMP_STEP`. The first layer keeps its distance and stays inside the range. A data sheet type that differs from the base's is pointed out. What was given is kept in `PRESET_DIR/<name>.json` (data, ranges, versions).
+
+**Versions.** One line per state in the filament notes: `SliceMate preset v<version>, <date>: <text>` (`PRESET_VERSION_LINE`, read by `preset_versions`, the last line counts). `PRESET_VERSIONS`: blank 0.0.1, data 0.1.0, final 1.0.0. `preset_next_version`: a result raises the last number (a blank copy starts at 0.1.1), the finish gives 1.0.0 and later the next middle number. `preset_final` is true for x.y.0 with x of at least 1. A copy of a versioned preset starts at 0.1.0 again and takes over the ranges of its base.
+
+**Session.** `calib_session_start` recognises such a preset (`preset_first`: one of the user's own presets with a version line; named with `filament`, or the selected one) and marks the session `preset_first`. `preset_first_config` builds the settings file with `selected_config(filament=..., out=...)`: printer and print preset as selected in PrusaSlicer, the filament preset as saved. `calib_preset_refresh` does this again before every test and stops when another nozzle is selected or the version line is gone; `preset_nozzle_note` warns when the preset's own condition names another nozzle. The temperature test covers the data sheet range unless a range is asked for.
+
+**Updating (`filament_preset_update`).** Only a preset with a version line is accepted. The new file is checked by PrusaSlicer's CLI as a temporary copy; the old file is copied to `PRESET_VERSIONS_DIR` (`<name>_v<version>_<time>.ini`); the new one replaces it in one step (`.tmp` + rename). Pressure advance is one line at the end of the start G-code for the calibrated nozzle (`add_pressure_advance`). Not while a PrusaSlicer main window is open (`slicer_open`): PrusaSlicer reads presets only at its start and writes its own state back when the user saves.
+
+**Sync (`calib_preset_sync`).** Called after every reading (`calib_session_read`), after PATuner values are stored, before every test and at the finish. It writes the valid results where the preset still has other values; the first layer temperature keeps its distance. Nothing differs: nothing written, no new version. A failure is kept as `preset_pending` in the session; the next test is not sliced before the preset has the results.
+
+**Finish (`calib_preset_finish`).** Every step of the level must be done or left out ("copied" and "outdated" count as open). Plan first; with `confirm` the preset is synced, the control block is sliced and checked (`calib_control`), and the final version line is written. No other preset is created; `name` and `base` are refused.
+
+**Pre-print check.** `preset_calibration_note` gives a warning (never a blocker) when the file's filament preset has a version line that is not final. A calibration test (step list next to the file) gets none.
+
+**Limits.** The calibration tests still set the first layer to the test temperature, as before. The session's results are still passed to `calibration_build`; after the sync they equal the preset. A complete printed calibration in this mode has not been done yet: the offline suite simulates the slicer, and one run with the real PrusaSlicer on a copy of a preset folder covered preset, temperature test, update and control print.
 
 ## 5. Safety model
 
@@ -1111,6 +1131,7 @@ SliceMate does not call or need it. Claude uses it beside SliceMate for files, p
 
 | Version | Changes |
 | --- | --- |
+| 2.7.3 | Preset first: `calibration_preset` (own preset from a base filament and the data sheet, version 0.1.0), results written into it step by step, `calibration_finish` makes it 1.0.0; 94 tools |
 | 2.7.2 | Flow blocks: `calibration_build` kind `flow_blocks` (thick blocks on rafts, printed one after another, 5 % steps, fine run with `step=2`); 93 tools |
 | 2.7.1 | Feedback insights (`print_feedback_insights`), stand check in `printability_check`, `plate_fill`, strength by level and load in `profile_recommend`; 93 tools |
 | 2.6.5 | PATuner results (`patuner_results`), first layer test, calibration report, same filament in a new colour (`like`); 91 tools |

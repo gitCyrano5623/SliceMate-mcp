@@ -1,6 +1,6 @@
 """
 SYNOPSIS
-    test_live.py v2.7.2 - test suite for slicemate_mcp.py
+    test_live.py v2.7.3 - test suite for slicemate_mcp.py
 
 WHAT IT TESTS
     Part 1, offline (no PrusaSlicer needed): name matching for OCR text (norm, similar), value
@@ -174,6 +174,9 @@ def offline():
     run("calibration extras offline", offline_calib_extras)
     run("v2.7.1 offline", offline_v271)
     run("v2.7.2 offline", offline_v272)
+    run("v2.7.3 offline", offline_v273)
+    run("v2.7.3 offline, session", offline_v273_session)
+    run("v2.7.3 offline, preset update", offline_v273_update)
     run("series offline", offline_series)
     run("project open offline", offline_project_open)
     run("cost offline", offline_cost)
@@ -2121,6 +2124,283 @@ def offline_v272():
               and "LOOK first" in r["read"], m.calib_test_kinds("flow"))
     finally:
         (m.CALIB_DIR, m.slice_file, m.write_plate_3mf, m.ini_profile, m._force_ini, m.read_config_file, m.prusalink_get, m.default_config) = keep
+
+
+def offline_v273():
+    """v2.7.3, step 1: the filament preset comes first. A new preset from a base filament and the values of a data
+    sheet is version 0.1.0 (blank copy 0.0.1); a range keeps the base's value when it lies inside, else takes the
+    nearest limit, and the first layer stays inside the range; plan first, nothing overwritten, what was given is kept."""
+    import json, os, tempfile
+    d = tempfile.mkdtemp()
+    for sub_ in ("vendor", "filament"):
+        os.makedirs(os.path.join(d, sub_))
+    open(os.path.join(d, "vendor", "PrusaResearch.ini"), "w").write(
+        "[vendor]\nname = Prusa Research\n\n[filament:Generic PLA @COREONE HF0.6]\nfilament_type = PLA\ntemperature = 210\n"
+        "first_layer_temperature = 215\nbed_temperature = 60\nfirst_layer_bed_temperature = 60\nfilament_density = 1.24\n"
+        "filament_max_volumetric_speed = 15\nfilament_notes = \"base note\"\n")
+    val, m.validate_ini = m.validate_ini, lambda p, e=None, **k: {"ok": True}
+    old_dir, m.PRESET_DIR = m.PRESET_DIR, m.Path(d) / "records"
+    try:
+        sheet = {"nozzle_min": 215, "nozzle_max": 230, "bed_min": 50, "bed_max": 60, "density": 1.25, "drying": "4 h at  50 deg C", "type": "PLA"}
+        kw = dict(data=sheet, vendor="Maker", colour="Signal White", source="TDS 2026", base_dir=d)
+        p = m.calibration_preset("Maker ePLA White", "generic pla @coreone hf0.6", **kw)
+        ch = {k: v["new"] for k, v in p["changes"].items()}
+        check("preset first: plan only, base value kept inside the range, nearest limit outside, first layer keeps its distance, nothing written",
+              p["needs_confirmation"] and p["version"] == "0.1.0" and ch["temperature"] == "215" and ch["first_layer_temperature"] == "220"
+              and "bed_temperature" not in ch and "first_layer_bed_temperature" not in ch and ch["filament_density"] == "1.25" and ch["filament_vendor"] == "Maker"
+              and p["ranges"] == {"temperature": [215.0, 230.0], "bed_temperature": [50.0, 60.0]} and "warnings" not in p
+              and not os.listdir(os.path.join(d, "filament")) and not m.PRESET_DIR.exists(), p)
+        r = m.calibration_preset("Maker ePLA White", "Generic PLA @COREONE HF0.6", confirm=True, **kw)
+        cfg = m.full_filament("Maker ePLA White", m.Path(d))[0]
+        notes = m.notes_plain(cfg)
+        rec = json.load(open(r["record"], encoding="utf-8"))
+        check("preset first: version 0.1.0 with the data sheet in the notes, base note kept, record written", r["ok"] and cfg["temperature"] == "215"
+              and cfg["bed_temperature"] == "60" and notes.startswith("base note\nSliceMate preset v0.1.0, ")
+              and "data sheet (TDS 2026): nozzle 215-230 deg C (set 215, the base has 210, first layer 220); bed 50-60 deg C (base value 60 kept); density 1.25 g/cm3; "
+                  "drying: 4 h at 50 deg C; colour Signal White" in notes
+              and [v["version"] for v in m.preset_versions(notes)] == ["0.1.0"] and rec["ranges"]["temperature"] == [215.0, 230.0]
+              and rec["data"] == sheet and rec["versions"][0]["version"] == "0.1.0" and cfg["inherits"] == "Generic PLA @COREONE HF0.6", (notes, rec))
+        b = m.calibration_preset("Blank", "Generic PLA @COREONE HF0.6", colour="#a0b0c0", confirm=True, base_dir=d)
+        cfg = m.full_filament("Blank", m.Path(d))[0]
+        check("preset first: without data a blank copy, version 0.0.1, a colour code is the preview colour", b["version"] == "0.0.1"
+              and m.preset_versions(m.notes_plain(cfg))[-1]["text"] == "copy of 'Generic PLA @COREONE HF0.6', no data yet"
+              and cfg["filament_colour"] == "#A0B0C0" and cfg["temperature"] == "210", (b, cfg.get("filament_notes")))
+        n = m.calibration_preset("Narrow", "Generic PLA @COREONE HF0.6", {"nozzle_min": 211, "nozzle_max": 213, "bed": 65, "type": "PETG",
+                                 "settings": {"filament_retract_length": "0.7"}}, base_dir=d)
+        ch = {k: v["new"] for k, v in n["changes"].items()}
+        check("preset first: values stay inside the range, one value is taken as it is, another type is pointed out", ch["temperature"] == "211"
+              and ch["first_layer_temperature"] == "213" and ch["bed_temperature"] == "65" and ch["first_layer_bed_temperature"] == "65"
+              and ch["filament_retract_length"] == "0.7" and "PETG" in n["warnings"][0] and "bed 65 deg C" in n["version_line"]
+              and "nozzle 211-213 deg C (set 211, the base has 210, first layer 213)" in n["version_line"], n)
+        c = m.calibration_preset("Maker ePLA Black", "Maker ePLA White", colour="black", confirm=True, base_dir=d)
+        vs = m.preset_versions(m.notes_plain(m.full_filament("Maker ePLA Black", m.Path(d))[0]))
+        check("preset first: a copy of a versioned preset starts at 0.1.0 again and says where its values come from", c["version"] == "0.1.0"
+              and [v["version"] for v in vs] == ["0.1.0", "0.1.0"] and vs[-1]["text"].startswith("copy of 'Maker ePLA White' at v0.1.0, its values are taken over")
+              and vs[-1]["text"].endswith("colour black") and c["ranges"] == {"temperature": [215.0, 230.0], "bed_temperature": [50.0, 60.0]}
+              and m.preset_record("MAKER EPLA BLACK")["ranges"]["temperature"] == [215.0, 230.0] and m.preset_record("nothing") == {}, (vs, c))
+        errs = 0
+        for bad in ({"nozzle_min": 230, "nozzle_max": 200}, {"nozzle": 999}, {"melting": 180}, {"density": "heavy"}):
+            try:
+                m.calibration_preset("Bad", "Generic PLA @COREONE HF0.6", bad, confirm=True, base_dir=d)
+            except ValueError:
+                errs += 1
+        again = 0
+        try:
+            m.calibration_preset("maker epla white", "Generic PLA @COREONE HF0.6", sheet, confirm=True, base_dir=d)
+        except ValueError:
+            again = 1
+        wrong = m.calibration_preset("Bad", "Generic PLA @COREONE HF0.6", {"settings": {"fill_density": "20%"}}, confirm=True, base_dir=d)
+        check("preset first: wrong ranges, unknown fields, bad values, an existing name: nothing written", errs == 4 and again == 1 and not wrong["ok"]
+              and sorted(os.listdir(os.path.join(d, "filament"))) == ["Blank.ini", "Maker ePLA Black.ini", "Maker ePLA White.ini"]
+              and sorted(os.listdir(m.PRESET_DIR)) == ["Blank.json", "Maker ePLA Black.json", "Maker ePLA White.json"], (errs, again, wrong))
+    finally:
+        m.validate_ini, m.PRESET_DIR = val, old_dir
+
+
+def offline_v273_session():
+    """v2.7.3, step 2: the calibration of a preset made by calibration_preset slices every test with the printer and
+    print preset selected in PrusaSlicer and its own filament preset as it is saved at that moment."""
+    import os, tempfile
+    d = m.Path(tempfile.mkdtemp())
+    ap = d / "PrusaSlicer"
+    for sub_ in ("vendor", "filament", "print", "printer"):
+        (ap / sub_).mkdir(parents=True)
+    ini = "[presets]\nprint = 0.20 FAST @X\nfilament = Other\nprinter = %s\n"
+    (ap / "PrusaSlicer.ini").write_text(ini % "Printer X HF0.6")
+    (ap / "vendor" / "V.ini").write_text(
+        "[print:0.20 FAST @X]\nlayer_height = 0.2\nperimeters = 3\n"
+        "[printer:Printer X HF0.6]\nbed_shape = 0x0,250x0,250x220,0x220\nnozzle_diameter = 0.6\nnozzle_high_flow = 1\n"
+        "[printer:Printer X 0.4]\nbed_shape = 0x0,250x0,250x220,0x220\nnozzle_diameter = 0.4\nnozzle_high_flow = 0\n"
+        "[filament:Other]\nfilament_type = PETG\ntemperature = 250\n"
+        "[filament:Generic PLA @X HF0.6]\nfilament_type = PLA\ntemperature = 215\nfirst_layer_temperature = 220\nfilament_max_volumetric_speed = 15\n"
+        "extrusion_multiplier = 1\ncompatible_printers_condition = nozzle_diameter[0]==0.6 and nozzle_high_flow[0]\n")
+    (ap / "filament" / "Plain.ini").write_text("filament_type = PLA\ntemperature = 205\nfilament_notes = \"mine\"\ninherits = \n")
+    keep = (m.CALIB_DIR, m.PRESET_DIR, m.calibration_build, m.validate_ini, m.find_prusaslicer_console, os.environ.get("APPDATA"))
+    calls = []
+
+    def fake(kind, start=None, end=None, step=None, config=None, found=None, **kw):
+        c = m.read_config_file(config)[0]
+        calls.append({"kind": kind, "temperature": c.get("temperature"), "filament": c.get("filament_settings_id"), "printer": c.get("printer_settings_id"),
+                      "perimeters": c.get("perimeters"), "nozzle": c.get("nozzle_diameter"), "range": (start, end)})
+        return {"ok": True, "file": str(m.CALIB_DIR / f"{kind}_{len(calls)}.gcode")}
+    try:
+        os.environ["APPDATA"] = str(d)
+        m.CALIB_DIR, m.PRESET_DIR = d / "calibration", d / "calibration" / "presets"
+        m.calibration_build, m.validate_ini, m.find_prusaslicer_console = fake, (lambda p, e=None, **k: {"ok": True}), (lambda: None)
+        r = m.calibration_preset("Maker PLA", "Generic PLA @X HF0.6", {"nozzle_min": 200, "nozzle_max": 230}, confirm=True)
+        check("preset first: only a user's own preset with a version line counts, the answer names the next call", "calibration_cycle(action='start', filament='Maker PLA')" in r["next"]
+              and m.preset_first("maker pla") == {"name": "Maker PLA", "version": "0.1.0", "file": str(ap / "filament" / "Maker PLA.ini")}
+              and m.preset_first("Plain") is None and m.preset_first("Generic PLA @X HF0.6") is None and m.preset_first("Nothing") is None
+              and m.preset_first() is None, r)
+        s = m.calib_session_start("quick", None, "maker pla")
+        v = m.calib_view(s)
+        check("preset first: the session works from the presets, with its own filament preset instead of the selected one", s.get("preset_first") is True
+              and s["filament"] == "Maker PLA" and s["nozzle_mm"] == 0.6 and s["high_flow"] is True and s["preset_version"] == "0.1.0"
+              and s["presets"] == {"printer": "Printer X HF0.6", "filament": "Maker PLA", "print": "0.20 FAST @X"}
+              and v["preset_first"]["printer"] == "Printer X HF0.6" and v["preset_first"]["version"] == "0.1.0" and "preset_warning" not in v
+              and m.read_config_file(s["config"])[0]["temperature"] == "215", (s, v))
+        b1 = m.calib_session_build(s)
+        f = ap / "filament" / "Maker PLA.ini"
+        f.write_text(f.read_text(encoding="utf-8").replace("\ntemperature = 215\n", "\ntemperature = 225\n"), encoding="utf-8")
+        os.utime(f, (time.time() + 5, time.time() + 5))
+        b2 = m.calib_session_build(s, "temperature", start=240, end=210)
+        check("preset first: every test is sliced with the filament preset as it is saved at that moment", b1["ok"] and b2["ok"]
+              and b1["sliced_with"]["filament"] == "Maker PLA" and [c["temperature"] for c in calls] == ["215", "225"]
+              and calls[0] == {"kind": "temperature", "temperature": "215", "filament": "Maker PLA", "printer": "Printer X HF0.6", "perimeters": "3", "nozzle": "0.6",
+                               "range": (230.0, 200.0)}, (b1, calls))
+        check("preset first: the temperature test covers the range of the data sheet, a range that is asked for wins", "200-230 deg C" in b1["range_note"]
+              and calls[1]["range"] == (240, 210) and "range_note" not in b2, (b1, b2, calls))
+        (ap / "PrusaSlicer.ini").write_text(ini % "Printer X 0.4")
+        os.utime(ap / "PrusaSlicer.ini", (time.time() + 9, time.time() + 9))
+        b3 = m.calib_session_build(s, "temperature")
+        (ap / "PrusaSlicer.ini").write_text(ini % "Printer X HF0.6")
+        f.write_text(f.read_text(encoding="utf-8").replace("SliceMate preset v", "preset v"), encoding="utf-8")
+        b4 = m.calib_session_build(s, "temperature")
+        check("preset first: another nozzle selected in PrusaSlicer or a preset without its version line stops the test", not b3["ok"] and "0.4 mm nozzle" in b3["error"]
+              and "0.6 mm high flow" in b3["error"] and not b4["ok"] and "version line" in b4["error"] and len(calls) == 2, (b3, b4))
+        note = m.preset_nozzle_note({"compatible_printers_condition": "printer_model=~/X/ and nozzle_diameter[0]==0.4 and ! nozzle_high_flow[0]"}, 0.6, True)
+        check("preset first: a filament preset made for another nozzle is pointed out, a fitting or silent condition is not", "0.4 mm standard flow nozzle" in note
+              and "0.6 mm high flow" in note and m.preset_nozzle_note({"compatible_printers_condition": "nozzle_diameter[0]==0.6 and nozzle_high_flow[0]"}, 0.6, True) is None
+              and m.preset_nozzle_note({}, 0.6, True) is None and m.preset_nozzle_note({"compatible_printers_condition": "nozzle_diameter[0]>=0.6"}, 0.4, None) is None, note)
+    finally:
+        m.CALIB_DIR, m.PRESET_DIR, m.calibration_build, m.validate_ini, m.find_prusaslicer_console = keep[:5]
+        if keep[5] is None:
+            os.environ.pop("APPDATA", None)
+        else:
+            os.environ["APPDATA"] = keep[5]
+
+
+def offline_v273_update():
+    """v2.7.3, steps 3 to 5: every result of a preset-first calibration is written into its filament preset (new
+    version, old file kept), not while PrusaSlicer is open; the finish checks a control print and makes the preset
+    version 1.0.0 without creating another one; a later change gives 1.0.1; the pre-print check names an unfinished preset."""
+    import json, os, tempfile
+    d = m.Path(tempfile.mkdtemp())
+    ap = d / "PrusaSlicer"
+    for sub_ in ("vendor", "filament", "print", "printer"):
+        (ap / sub_).mkdir(parents=True)
+    (ap / "PrusaSlicer.ini").write_text("[presets]\nprint = 0.20 FAST @X\nfilament = Other\nprinter = Printer X HF0.6\n")
+    (ap / "vendor" / "V.ini").write_text(
+        "[print:0.20 FAST @X]\nlayer_height = 0.2\nperimeters = 3\n"
+        "[printer:Printer X HF0.6]\nbed_shape = 0x0,250x0,250x220,0x220\nnozzle_diameter = 0.6\nnozzle_high_flow = 1\n"
+        "[filament:Other]\nfilament_type = PETG\ntemperature = 250\n"
+        "[filament:Generic PLA @X HF0.6]\nfilament_type = PLA\ntemperature = 215\nfirst_layer_temperature = 220\nfilament_max_volumetric_speed = 15\n"
+        "extrusion_multiplier = 1\nstart_filament_gcode = \"M900 K0\"\n")
+    (ap / "filament" / "Plain.ini").write_text("filament_type = PLA\ntemperature = 205\nfilament_notes = \"mine\"\ninherits = \n")
+    keep = (m.CALIB_DIR, m.PRESET_DIR, m.PRESET_VERSIONS_DIR, m.calibration_build, m.validate_ini, m.find_prusaslicer_console, m.slicer_open, m.calib_control,
+            m.CALIB_KIND, os.environ.get("APPDATA"))
+    state, built, controls = {"open": False}, [], []
+
+    def fake(kind, start=None, end=None, step=None, config=None, found=None, **kw):
+        c = m.read_config_file(config)[0]
+        built.append({"kind": kind, "temperature": c.get("temperature"), "flow": c.get("filament_max_volumetric_speed"), "found": dict(found or {})})
+        f = m.CALIB_DIR / f"{kind}_{len(built)}.gcode"
+        vals = {"temperature": [230, 225, 220, 215], "max_flow": [15, 20, 25, 30]}.get(kind) or m._steps(0, 0.06, 0.005, kind)
+        steps = [{"value": v, "z_from": 4 + 5 * i, "z_to": 9 + 5 * i} for i, v in enumerate(vals)]
+        m.CALIB_DIR.mkdir(parents=True, exist_ok=True)
+        m.Path(str(f) + ".json").write_text(json.dumps({"kind": kind, "filament": "Maker PLA", "nozzle_mm": 0.6, "steps": steps}))
+        return {"ok": True, "file": str(f)}
+
+    def control(s, preset, values):
+        controls.append((preset.get("temperature"), dict(values)))
+        return {"ok": True, "control_print": "control.gcode", "control_values": dict(values)}
+    preset = lambda: m.full_filament("Maker PLA", ap)[0]
+    lines = lambda: m.preset_versions(m.notes_plain(preset()))
+    try:
+        os.environ["APPDATA"] = str(d)
+        m.CALIB_DIR, m.PRESET_DIR, m.PRESET_VERSIONS_DIR = d / "calibration", d / "calibration" / "presets", d / "calibration" / "presets" / "versions"
+        m.calibration_build, m.find_prusaslicer_console, m.slicer_open, m.calib_control = fake, (lambda: None), (lambda: state["open"]), control
+        m.validate_ini = lambda p, e=None, **k: {"ok": "temperature = 299" not in open(p, encoding="utf-8").read()}
+        m.CALIB_KIND = {"pressure_advance_fine": "pressure_advance", "flow": "flow_tiles", "flow_fine": "flow_tiles"}  # tower readings (heights)
+        m.calibration_preset("Maker PLA", "Generic PLA @X HF0.6", {"nozzle_min": 200, "nozzle_max": 230}, confirm=True)
+        s = m.calib_session_start("standard", None, "Maker PLA")
+        m.calib_session_build(s)
+        r1 = m.calib_session_read(s, 12)  # second step of the tower: 225 deg C
+        up, kept = r1["preset_update"], sorted(m.PRESET_VERSIONS_DIR.glob("*.ini"))
+        check("preset update: a result goes into the preset as the next version, first layer keeps its distance, old file kept", r1["stored"] and up["ok"]
+              and up["version"] == "0.1.1" and up["version_before"] == "0.1.0" and preset()["temperature"] == "225" and preset()["first_layer_temperature"] == "230"
+              and len(kept) == 1 and "_v0.1.0_" in kept[0].name and "\ntemperature = 215\n" in kept[0].read_text(encoding="utf-8")
+              and [v["version"] for v in lines()] == ["0.1.0", "0.1.1"] and lines()[-1]["text"] == "temperature test: temperature 225, first layer 230"
+              and [v["version"] for v in m.preset_record("Maker PLA")["versions"]] == ["0.1.0", "0.1.1"] and s["preset_version"] == "0.1.1"
+              and preset()["inherits"] == "Generic PLA @X HF0.6", (up, lines()))
+        state["open"] = True
+        b_open = m.calib_session_build(s)  # nothing to write: an open PrusaSlicer does not stand in the way of a test
+        r2 = m.calib_session_read(s, 12)
+        flow = s["results"]["max_flow"]["values"]["filament_max_volumetric_speed"]
+        v = m.calib_view(s)
+        b_wait = m.calib_session_build(s)
+        check("preset update: not while PrusaSlicer is open; the result stays in the calibration and the next test waits", b_open["ok"] and r2["stored"]
+              and not r2["preset_update"]["ok"] and r2["preset_update"]["close_prusaslicer"] and preset()["filament_max_volumetric_speed"] == "15"
+              and "PrusaSlicer is open" in v["preset_pending"] and not b_wait["ok"] and b_wait["close_prusaslicer"] and "PrusaSlicer is open" in b_wait["error"]
+              and len(built) == 2 and len(list(m.PRESET_VERSIONS_DIR.glob("*.ini"))) == 1, (r2, v, b_wait))
+        state["open"] = False
+        b3 = m.calib_session_build(s)
+        check("preset update: after PrusaSlicer is closed the preset gets the result before the next test is sliced", b3["ok"] and flow != 15
+              and preset()["filament_max_volumetric_speed"] == f"{flow:g}" and built[-1]["flow"] == f"{flow:g}" and built[-1]["temperature"] == "225"
+              and lines()[-1]["version"] == "0.1.2" and lines()[-1]["text"].startswith("results so far: max volumetric speed") and "preset_pending" not in m.calib_view(s), (b3, lines()))
+        r3 = m.calib_session_read(s, 12)
+        pa = s["results"]["pressure_advance"]["values"]["pressure_advance"]
+        now = m.active_pressure_advance("preset.ini", {**preset(), "nozzle_diameter": "0.6", "nozzle_high_flow": "1"})
+        again = m.calib_preset_sync(s, "nothing new")
+        check("preset update: pressure advance becomes one line of the start G-code for this nozzle; nothing new = nothing written", r3["preset_update"]["ok"]
+              and r3["preset_update"]["version"] == "0.1.3" and now == pa and preset()["start_filament_gcode"].startswith('"M900 K0')
+              and "pressure advance" in lines()[-1]["text"] and "0.6 mm high flow nozzle" in lines()[-1]["text"]
+              and again == {"ok": True, "version": "0.1.3", "changes": {}, "note": "the preset already has the results"} and len(lines()) == 4, (r3, now, pa))
+        f1 = m.calibration_finish()
+        named = 0
+        try:
+            m.calibration_finish(name="Other name")
+        except ValueError:
+            named = 1
+        m.calib_session_skip(s, "flow")
+        f2 = m.calibration_finish()
+        files = sorted(os.listdir(ap / "filament"))
+        f3 = m.calibration_finish(confirm=True)
+        s = m.calib_sessions()[0]
+        f4 = m.calibration_finish()
+        check("preset finish: every step must be done or left out; plan first; the control print is checked; the preset itself becomes 1.0.0", not f1["ok"]
+              and "flow (open)" in f1["error"] and f1["version"] == {"now": "0.1.3", "after": "1.0.0"} and named == 1 and f2["ok"] and f2["needs_confirmation"]
+              and lines()[-1]["version"] == "1.0.0" and f3["ok"] and f3["version"] == "1.0.0" and f3["control_print"] == "control.gcode"
+              and controls == [("225", {"temperature": 225.0, "filament_max_volumetric_speed": flow, "pressure_advance": pa})]
+              and lines()[-1]["text"].startswith("calibrated (level standard, 0.6 mm high flow nozzle, control print checked): temperature 225, max volumetric speed")
+              and lines()[-1]["text"].endswith("; left out: flow") and sorted(os.listdir(ap / "filament")) == files == ["Maker PLA.ini", "Plain.ini"]
+              and s["preset"] == "Maker PLA" and s["preset_final"] == "1.0.0" and "already" in f4["note"] and "needs_confirmation" not in f4
+              and m.preset_final("1.0.0") and m.preset_final("1.1.0") and not m.preset_final("0.1.3") and not m.preset_final("1.0.1"), (f1, f2, f3, f4))
+        gcode = d / "part.gcode"
+        test_file = d / "test.gcode"
+        m.Path(str(test_file) + ".json").write_text("{}")
+        ready = m.preset_calibration_note("Maker PLA", gcode)
+        m.calib_session_build(s, "temperature")
+        r5 = m.calib_session_read(s, 17, test="temperature")  # third step: 220 deg C
+        f5 = m.calibration_finish()
+        note = m.preset_calibration_note("maker pla", gcode)
+        check("preset update: a change after the finish gives 1.0.1, later results are outdated, and the finish asks for them again", r5["preset_update"]["version"] == "1.0.1"
+              and preset()["temperature"] == "220" and preset()["first_layer_temperature"] == "225" and "max_flow" in r5["outdated"]
+              and "now outdated, test again: max_flow, pressure_advance" in lines()[-1]["text"] and not f5["ok"] and "max_flow (outdated)" in f5["error"]
+              and f5["version"] == {"now": "1.0.1", "after": "1.1.0"} and m.preset_next_version([{"version": "0.0.1"}]) == "0.1.1"
+              and m.preset_next_version([], True) == "1.0.0" and m.preset_next_version([{"version": "1.1.4"}], True) == "1.2.0", (r5, f5, lines()[-1]))
+        check("pre-print check: a preset whose calibration is not finished is named, a finished one, a test print and other presets are not", ready is None
+              and "version 1.0.1" in note and "Maker PLA" in note and m.preset_calibration_note("Maker PLA", test_file) is None
+              and m.preset_calibration_note("Plain", gcode) is None and m.preset_calibration_note("", gcode) is None, (ready, note))
+        before, n_kept = (ap / "filament" / "Maker PLA.ini").read_bytes(), len(list(m.PRESET_VERSIONS_DIR.glob("*.ini")))
+        plain = 0
+        try:
+            m.filament_preset_update("Plain", {"temperature": "210"}, "x")
+        except ValueError:
+            plain = 1
+        bad = m.filament_preset_update("Maker PLA", {"temperature": "hot", "fill_density": "20%"}, "x")
+        rej = m.filament_preset_update("Maker PLA", {"temperature": "299"}, "x")
+        check("preset update: only presets made by calibration_preset; bad values and a preset PrusaSlicer refuses change nothing", plain == 1 and len(bad["errors"]) == 2
+              and not rej["ok"] and "did not accept" in rej["error"] and (ap / "filament" / "Maker PLA.ini").read_bytes() == before
+              and (ap / "filament" / "Plain.ini").read_text() == "filament_type = PLA\ntemperature = 205\nfilament_notes = \"mine\"\ninherits = \n"
+              and len(list(m.PRESET_VERSIONS_DIR.glob("*.ini"))) == n_kept, (plain, bad, rej))
+    finally:
+        (m.CALIB_DIR, m.PRESET_DIR, m.PRESET_VERSIONS_DIR, m.calibration_build, m.validate_ini, m.find_prusaslicer_console, m.slicer_open, m.calib_control,
+         m.CALIB_KIND) = keep[:9]
+        if keep[9] is None:
+            os.environ.pop("APPDATA", None)
+        else:
+            os.environ["APPDATA"] = keep[9]
 
 
 def offline_calib_finish():

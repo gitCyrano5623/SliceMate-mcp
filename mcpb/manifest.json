@@ -2,7 +2,7 @@
   "manifest_version": "0.4",
   "name": "slicemate-mcp",
   "display_name": "SliceMate for PrusaSlicer",
-  "version": "2.7.2",
+  "version": "2.7.3",
   "description": "Read and change settings live in the project open in PrusaSlicer (unofficial, Windows only)",
   "long_description": "SliceMate lets Claude read and change settings live in the project currently open in PrusaSlicer 2.9.8 on Windows 11. PrusaSlicer must be set to English. It can show where a setting is, guide you through a filament calibration, compare variants, explain settings, check G-code for risks, and save and restore snapshots of all settings.\n\nPrinter control is optional and off by default. Your files are kept in the folder `SliceMate` in your user folder.\n\nUnofficial community project, not affiliated with Prusa Research or Anthropic. Do not use it together with a manual SliceMate setup.",
   "author": {
@@ -318,6 +318,10 @@
       "description": "Turn a printed calibration test (default: the newest) into settings. max_flow: z = height in mm where the wall starts to look bad (omit if all is good) -> recommended limit with safety margin...."
     },
     {
+      "name": "calibration_preset",
+      "description": "New filament: its own filament preset from a generic filament of the same type and the data sheet (version 0.1.0); its calibration writes every result into it"
+    },
+    {
       "name": "calibration_cycle",
       "description": "Guided filament calibration: start, continue, build the next test, skip, restart"
     },
@@ -327,7 +331,7 @@
     },
     {
       "name": "calibration_finish",
-      "description": "Results before / after and, after the OK, a new filament preset checked with a sliced control print"
+      "description": "Results before / after and, after the OK, a new filament preset checked with a sliced control print; a preset made with calibration_preset becomes version 1.0.0 itself"
     },
     {
       "name": "calibration_report",
