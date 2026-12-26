@@ -352,7 +352,7 @@ The mode button is the second panel from the right in the top bar; its label ("E
 
 ### 4.14 Recipes
 
-`recipes/<name>.json` holds a name, description, source and `settings` {key: value}. Keys are checked against the manual when saving. `recipe_save(from_snapshot=...)` turns "everything changed since snapshot X" into a recipe. `recipe_apply` runs the batch writer (4.11), with dry run as the default. The folder ships with `sofa-riser-strong`, taken from the sofa riser settings.
+`recipes/<name>.json` holds a name, description, source and `settings` {key: value}. Keys are checked against the manual when saving. `recipe_save(from_snapshot=...)` turns "everything changed since snapshot X" into a recipe. `recipe_apply` runs the batch writer (4.11), with dry run as the default. The folder ships with `strong-part`, an example for a load-bearing part.
 
 ### 4.15 Plater objects
 

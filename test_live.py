@@ -2353,7 +2353,7 @@ def offline_data_dir():
     check("data folder: all user files there, manual stays with the program", isinstance(r, list)
           and all(p.startswith(d) for p in r[0]) and not r[1].startswith(d), r)
     check("data folder: starts with the included index and recipe", os.path.isfile(os.path.join(d, "settings_index.json"))
-          and "sofa-riser-strong" in r[3], r)
+          and "strong-part" in r[3], r)
     open(os.path.join(d, "settings_index.json"), "w").write("mine")
     run_with(d)
     check("data folder: existing files are never overwritten", open(os.path.join(d, "settings_index.json")).read() == "mine")

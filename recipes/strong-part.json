@@ -1,0 +1,17 @@
+{
+ "_about": "SliceMate-mcp recipe: a named set of setting values (GUI notation)",
+ "name": "strong-part",
+ "description": "Example for a load-bearing part: 5 walls, 5 top / 5 bottom layers, solid rectilinear infill, 25 % overlap, 0.5 mm infill widths",
+ "source": "example included with SliceMate-mcp",
+ "created": "2026-12-26 19:00:00",
+ "settings": {
+  "perimeters": "5",
+  "top_solid_layers": "5",
+  "bottom_solid_layers": "5",
+  "fill_pattern": "Rectilinear",
+  "fill_density": "100%",
+  "infill_overlap": "25%",
+  "infill_extrusion_width": "0.5",
+  "solid_infill_extrusion_width": "0.5"
+ }
+}

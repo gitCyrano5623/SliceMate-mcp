@@ -96,7 +96,7 @@ The printer connection is optional and off by default. No telemetry. Network acc
 | `calibration/` | Test G-codes with their step lists (`.json`), running calibrations in `sessions/`, reports in `reports/` | the server |
 | `models/` | Parts from `model_cut` / `model_split`, one folder per run | the server |
 | `spools.json` | Tracked spools (`spools.json.bak` = version before the last change) | the server |
-| `recipes/` | Named value sets, one JSON per name (`recipe_save`); `sofa-riser-strong` included | server / hand |
+| `recipes/` | Named value sets, one JSON per name (`recipe_save`); `strong-part` included | server / hand |
 | `prusalink.json` | Optional: printer address for the printer tools, `camera_rtsp` for `printer_camera`, `gcode_folders` (folders searched recursively for the newest export) (no password; that lives in the Windows Credential Manager) | you |
 | `prusaslicer_manual.json` | Reference per setting (definitions, dependencies, GUI location, notes). | `manual_builder/` |
 | `test_live.py` | Offline + live reversible tests | hand |
@@ -251,7 +251,7 @@ uv run slicemate_mcp.py --cli changes [print|filament|printer] [--system]
 uv run slicemate_mcp.py --cli reset fill_angle [tab] [--dry-run]
 uv run slicemate_mcp.py --cli mode [beginner|normal|expert]
 uv run slicemate_mcp.py --cli recipes
-uv run slicemate_mcp.py --cli recipe sofa-riser-strong --dry-run
+uv run slicemate_mcp.py --cli recipe strong-part --dry-run
 uv run slicemate_mcp.py --cli objects
 uv run slicemate_mcp.py --cli transform '{"index": 0, "position": {"x": 120}}' [--confirm]
 uv run slicemate_mcp.py --cli printer
@@ -457,7 +457,7 @@ Then set `MANUAL_VERSION` in `slicemate_mcp.py` and run the tests. `build_manual
 
 ## Building the bundle
 
-The bundle needs only these files, copied into an empty folder: `mcpb/manifest.json`, `mcpb/pyproject.toml`, `slicemate_mcp.py`, `prusaslicer_manual.json`, `settings_index.json`, `README.md`, `LICENSE`, `recipes/sofa-riser-strong.json` and `docs/Shrinkage_Test_Measuring_Plan.pdf` (the last two in their folders). Then:
+The bundle needs only these files, copied into an empty folder: `mcpb/manifest.json`, `mcpb/pyproject.toml`, `slicemate_mcp.py`, `prusaslicer_manual.json`, `settings_index.json`, `README.md`, `LICENSE`, `recipes/strong-part.json` and `docs/Shrinkage_Test_Measuring_Plan.pdf` (the last two in their folders). Then:
 
 ```powershell
 npx @anthropic-ai/mcpb validate <folder>\manifest.json
