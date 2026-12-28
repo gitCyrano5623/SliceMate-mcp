@@ -1,10 +1,22 @@
-# SliceMate-mcp v2.7.3 for PrusaSlicer
+# SliceMate-mcp v2.8.12 for PrusaSlicer
 
 A local MCP server that lets Claude read and change settings **live in the project currently open in [PrusaSlicer 2.9.8](https://github.com/prusa3d/PrusaSlicer/releases/tag/version_2.9.8)** on Windows. It also switches presets and runs menu commands, with a reference manual for every setting.
 
-- No cloud service. Settings are changed in the running PrusaSlicer window with Win32 messages, not in preset files. A new filament preset is written only when you ask for one; existing presets are never overwritten.
+- No cloud service. Settings are changed in the running PrusaSlicer window with Win32 messages, not in preset files. Preset files are written in two cases only: a new filament preset when you ask for one, and the filament preset you calibrate (the file from before is kept). System presets are never changed.
 - The real mouse and keyboard focus are never touched.
 - Every change is read back. Greyed-out and G-code fields are refused. PrusaSlicer dialogs are never answered by the MCP.
+
+**New since 2.7.3: SliceMate watches your print.** Say "Watch my print" and it looks at the camera of the printer until the part is done:
+
+- **Spaghetti detection:** finds failed prints in the camera picture on your own graphics card and tells you on the PC and on your phone, with the marked picture. The failure detection model is [Obico's](https://github.com/TheSpaghettiDetective/obico-server); you download it once, see [Spaghetti detection](#spaghetti-detection-experimental).
+- **Live page** in your browser: live video, the model growing line by line in 3D, temperatures, fans, finish time, alarms and a time-lapse at the end.
+- **Alarms** for fans, temperatures and printer state, and for a corner that lifts (needs a measured camera).
+
+It only watches: it never pauses, stops or changes a print. All of it is experimental, and no alarm is no proof of a good print.
+
+![Live page of SliceMate in Firefox during a print: camera, 3D model, progress, temperatures, fans, spaghetti detector and events](docs/live-page.png)
+
+*The live page during a real print. The spaghetti alarm at the bottom right was a false one (fine lettering in the part), and one click on "False alarm" says so. The "part gone or moved" line is a silent test that was wrong here, too.*
 
 Tested with PrusaSlicer 2.9.8 (English) & Prusa CORE One+ Gen2 on Windows 11, on monitors with 144 and 216 DPI. Other printers and Windows setups are untested.
 
@@ -78,7 +90,7 @@ git pull
 
 </details>
 
-The printer connection is optional and off by default. No telemetry. Network access happens only to your own printer / camera when configured, and to Printables.com when you use those tools.
+The printer connection is optional and off by default. No telemetry. Network access happens only to your own printer / camera when configured, to Printables.com when you use those tools, and to the ntfy server if you set up phone alarms (message and picture). uv downloads the Python packages from PyPI on first use.
 
 ## Files
 
@@ -102,8 +114,13 @@ The printer connection is optional and off by default. No telemetry. Network acc
 | `test_live.py` | Offline + live reversible tests | hand |
 | `manual_builder/` | Scripts that generate the manual from the PrusaSlicer sources | hand |
 | `previews/` | Layer pictures (`gcode_layer_image`) and model pictures (`model_image`) | the server |
+| `watch/` | Print watcher: one folder with pictures per watched print | the server |
+| `slicemate.ini` | Optional: settings of this PC (graphics card, watcher, spaghetti detection, phone, live page); private, never publish it | you |
+| `camera_model.json` | Optional: the measured camera of this PC, for the warping alarm; SliceMate cannot create it yet | you |
+| `project_wishes.json` | Visible faces and purpose, remembered per project | the server |
+| `models/obico/model.onnx` | Optional: Obico's model for the spaghetti detection (not included) | you |
 | `screenshots/` | Last screenshot per view and `camera.png` (last camera frame) | the server |
-| `docs/` | Technical documentation (Markdown), measuring plan of the shrinkage test (PDF) | hand |
+| `docs/` | Technical documentation (Markdown), measuring plan of the shrinkage test (PDF), picture of the live page (PNG) | hand |
 | `mcpb/` | The bundle `SliceMate-mcp.mcpb`, its manifest and `pyproject.toml` | hand |
 
 By default all these files are next to the script. The environment variable `SLICEMATE_DATA` moves the files written by the server and `prusalink.json` to another folder; the bundle sets it to `SliceMate` in your user folder.
@@ -115,9 +132,15 @@ By default all these files are next to the script. The environment variable `SLI
 - Windows 11 26H2, 64-bit; PrusaSlicer 2.9.8, interface language English (Multilingual Support possible - based on demand).
 - Python 3.11 or newer, 64-bit (tested with 3.14). You don't have to install it yourself: uv uses an installed version or downloads a suitable one.
 - [uv](https://docs.astral.sh/uv/) installed (tested with 0.14.0). The dependencies are declared in the script header (PEP 723), and uv installs them on first start:
-  - `mcp>=1.2,<2`: mcp 2.x removed `FastMCP`.
-  - `winrt-runtime`, `winrt-Windows.Foundation`, `winrt-Windows.Foundation.Collections`, `winrt-Windows.Media.Ocr`, `winrt-Windows.Graphics.Imaging`, `winrt-Windows.Storage.Streams`, `winrt-Windows.Globalization`: access to Windows OCR, which is built into Windows. An OCR language must be installed; English or German both work.
-- Optional, only for `printer_camera`: ffmpeg (tested with 9.1, `winget install Gyan.FFmpeg`). Found on PATH or in the WinGet folder.
+  - `mcp>=1.2,<2` (tested with 1.30.0): mcp 2.x removed `FastMCP`.
+  - `winrt-runtime`, `winrt-Windows.Foundation`, `winrt-Windows.Foundation.Collections`, `winrt-Windows.Media.Ocr`, `winrt-Windows.Graphics.Imaging`, `winrt-Windows.Storage.Streams`, `winrt-Windows.Globalization`: access to Windows OCR, which is built into Windows (tested with winrt-runtime 4.2.1). An OCR language must be installed; English or German both work.
+- Optional, for `printer_camera` and the print watcher: [FFmpeg](https://ffmpeg.org/) (tested with 9.1, `winget install Gyan.FFmpeg`). Found on PATH or in the WinGet folder.
+- Optional, for the print watcher: the [PrusaLink setup](#prusalink-setup-printer_status) and the [printer camera](#printer-camera-printer_camera).
+- Optional, only for the spaghetti detection and the warping alarm. uv downloads these packages when a watch starts for the first time; the server itself does not load them:
+  - `onnxruntime-directml==1.24.4`: runs the model on the graphics card (DirectML, any DirectX 12 card) or on the processor.
+  - `pillow`, `numpy`: work with the camera pictures.
+  - Obico's failure detection model (202 MB), which you download yourself.
+- Optional, for alarms on the phone: the [ntfy](https://ntfy.sh) app (Android, iOS).
 
 ### Recommended companion: Windows-MCP (optional)
 
@@ -132,6 +155,7 @@ Good to know before you install it:
 - It gives Claude **full access to your PC** (PowerShell, files, mouse, keyboard), far more than SliceMate itself. Install it only if you want that, and keep the permission prompts of the Claude app on.
 - It can see the screen, including the Windows notification with SliceMate's one-time print code. With it, the code is a reminder to you, no longer a technical barrier.
 - It sends anonymous usage data by default; `ANONYMIZED_TELEMETRY=false` switches that off.
+
 ### Recommended companion: PrusaPATuner (optional)
 
 For the filament calibration, [PrusaPATuner](https://github.com/CNCKitchen/PrusaPATuner) (AGPL v3, by CNC Kitchen, Stefan Hermann) measures pressure advance and max volumetric flow with the nozzle load cell of the printer, instead of test prints that are judged by eye. It is a separate tool and not part of SliceMate.
@@ -148,6 +172,7 @@ Good to know before you install it:
 - Its author describes it as an experimental research tool, not a finished calibration system.
 - It has to run on the same PC as SliceMate (address `PATUNER_URL` in the script header). SliceMate only reads its saved results and never starts a measurement; every measurement is started by you in PATuner.
 - Tested with a locally adapted copy based on PATuner 0.1.0 and a Prusa CORE One+. Other versions may name their results differently.
+
 ## Claude app configuration
 
 The Microsoft Store version of the Claude app reads this config file:
@@ -189,6 +214,7 @@ Restart the Claude app after every code change. The server log is at
 | `screenshot` | Picture of the 3D view, the sliced preview or the whole window (background capture, PNG; also saved in `screenshots/`) |
 | `printer_files` / `printer_upload` / `printer_control` | PrusaLink: list files, upload G-code (newest export by default, optional start), start / pause / resume / stop / delete. Actions need `"printer_control": true` in `prusalink.json`, `confirm=true` and a one-time code from a Windows notification (see below) |
 | `printer_camera` | One frame of the printer camera (Buddy3D, RTSP) as PNG, ~3 s, also saved as `screenshots/camera.png`; read only |
+| `print_watch` | Print watcher: a background program saves a camera picture every few seconds during a print (start / status / stop); ends by itself; read only. Also: spaghetti detection, warping and value alarms, live page, time-lapse, phone test, verdicts on alarms |
 | `print_preflight` | Checks before printing: printer idle, printer filament (PrusaLink material) = the file's `filament_type`, printer nozzle = the file's `nozzle_diameter`, risk report of exactly this file version without high findings (run on the spot if missing). Each check pass / warn / block / unknown. `printer_upload(start=True)` runs it before the confirmation and stops on a block unless `override_preflight=true`. Read only |
 | `printer_upload_status` | State of uploads (uploading / done / failed, duration, KB/s, HTTP status); files over 1 MB upload in the background. Read only |
 | `printer_wait` | Watch the printer until its state changes or the job ends (finished, stopped, error, attention), max 30 min per call |
@@ -222,7 +248,7 @@ Restart the Claude app after every code change. The server log is at
 | `calibration_preset` | New filament: creates your own filament preset as a complete copy of a generic filament of the same type, with the values of the data sheet (temperatures, density ...). Plan first, `confirm=true` writes. Version 0.1.0 in its notes; its calibration then writes every result into it and ends with 1.0.0, see [below](#new-filament-the-preset-comes-first-since-273) |
 | `calibration_cycle` | Guided calibration of a filament, see [below](#guided-filament-calibration): start, continue, build the next test, skip, restart. `like` = take over the results of another filament (same filament in a new colour) |
 | `calibration_result` | Enter what you saw on the printed test; says what comes next and which older results no longer fit. `file` = a test you built with `calibration_build` outside the calibration and printed |
-| `calibration_finish` | Results before / after and, after your OK, a new filament preset, checked with a sliced control print. For a preset made with `calibration_preset` no new one: that preset itself becomes version 1.0.0 |
+| `calibration_finish` | Results before / after and, after your OK, the final version of the filament's existing preset, checked with a sliced control print. A new preset only with `name` |
 | `calibration_report` | One Markdown page per filament: values before / after, every test with its source, all readings; kept in `calibration\reports\` |
 | `patuner_results` | Pressure advance and max flow from a [PrusaPATuner](https://github.com/CNCKitchen/PrusaPATuner) that runs on this PC (newest saved runs). Read only; after your OK the values go into the calibration session, so these two need no test print |
 | `series_plan` | n pieces: plates, start times without night starts, filament, deadline in time or not, needed print time per plate; can wait for the running print. Read only |
@@ -349,14 +375,14 @@ The notes of the preset say how far it is:
 | 1.0.1 ..., then 1.1.0 | Changed after the finish, then finished again |
 
 - **Keep PrusaSlicer closed during this calibration.** It reads presets only when it starts and would write its old values back. SliceMate does not change the preset while PrusaSlicer is open: the result stays in the calibration and is written before the next test.
-- Only presets made with `calibration_preset` are ever changed. System presets and your other presets are never touched; the calibration of one of those works as described below and creates a new preset at the end.
+- Only the preset that is calibrated is changed, and only if it is one of your own. System presets are never touched.
 - The pre-print check names a filament preset whose calibration is not finished.
 - A new colour of a calibrated filament: make its preset with `calibration_preset` and the calibrated preset as base. It starts at 0.1.0 again, with the values and the data sheet range taken over.
 - Tested with simulated calibrations and, with the real PrusaSlicer, on a copy of a preset folder (preset, temperature test, update, control print). A complete calibration printed this way is still to come.
 
 ### Existing preset
 
-Export any model with your filament and nozzle once, then ask Claude: "Calibrate this filament". SliceMate then leads through the tests one by one:
+Select your printer and print preset in PrusaSlicer, close it, then ask Claude: "Calibrate <preset name>". SliceMate works on this preset itself (since 2.8.0): every result is written into it right away, the file from before is kept in `calibration\presets\versions\`. SliceMate then leads through the tests one by one:
 
 | Level | Tests |
 |---|---|
@@ -370,7 +396,7 @@ Export any model with your filament and nozzle once, then ask Claude: "Calibrate
 1. SliceMate writes the test G-code. Printing it needs your OK every time.
 2. You look at the print and tell Claude the height, the line number or the tile that looks best.
 3. The next test is printed with the results so far. You can stop at any time and continue days later.
-4. At the end you see before and after, and get a **new** filament preset. Your existing presets are never changed.
+4. At the end you see before and after, and the existing preset becomes its final version. You get a **new** preset only when you ask for one.
 
 For the shrinkage test, print or open the [measuring plan (PDF)](docs/Shrinkage_Test_Measuring_Plan.pdf): it shows where to put the caliper and has a table for your readings.
 
@@ -422,6 +448,135 @@ To change the password, run step 1 again. To remove it: `cmdkey /delete:PrusaLin
 
 ffmpeg runs without a shell and without a console window; only `rtsp://` sources are accepted.
 
+## Print watcher (print_watch)
+
+"Watch my print" starts a background program that saves a camera picture every few seconds, together with the printer's state and Z height. It works on its own while the chat is closed and ends soon after the print. It only reads the camera and the printer status.
+
+- Needs the camera setup above and the PrusaLink setup.
+- Pictures: `watch\<date_time>\frame_00001.jpg` and so on, the newest also as `live.jpg`, the list in `frames.jsonl`. Nothing is deleted automatically; up to 1000 MB per print.
+- Command line: `uv run slicemate_mcp.py --cli watch start 5`, `--cli watch`, `--cli watch stop`
+
+### Spaghetti detection (experimental)
+
+While a print is watched, SliceMate looks for spaghetti in the camera pictures. When 3 of the last 5 pictures look like a failure, a Windows notification appears (and one on the phone, if set up), and the marked picture is saved as `alarm_01.jpg` in the run's folder. It never pauses or stops the printer. The pictures are judged on your PC; none are sent anywhere, except the alarm picture when phone alarms are set up.
+
+**Set it up once.** The model comes from [Obico](https://github.com/TheSpaghettiDetective/obico-server) (formerly The Spaghetti Detective), AGPL-3.0. It is not part of SliceMate. In a Command Prompt, for the bundle:
+
+```bat
+mkdir "%USERPROFILE%\SliceMate\models\obico"
+curl.exe -L -o "%USERPROFILE%\SliceMate\models\obico\model.onnx" https://github.com/TheSpaghettiDetective/obico-server/releases/download/ml-models-2026-11-23/model-weights-5a6b1be1fa.onnx
+certutil -hashfile "%USERPROFILE%\SliceMate\models\obico\model.onnx" SHA256
+```
+
+The file has 202 MB, and the last command must show `0a6ebd8e30dbf6a450c50f9c0a5406f04ba7eb1c99fd5996e888c78bb383b9aa`. With the manual setup, put it into `models\obico` next to the script instead. Without the model everything else of the print watcher works.
+
+- **What it finds:** real tangles from about 2 cm, if the camera sees them. It does not see layer shifts, a poor first layer or a clogged nozzle. No alarm is no proof of a good print.
+- **False alarms:** fine lettering and small grids can look like spaghetti. Where the print file is found on the PC, SliceMate knows these places and leaves them out; it can still happen. Tell it with "False alarm" (see [Your verdict on alarms](#your-verdict-on-alarms)).
+- **How far it is tested:** pictures of real ASA tangles in four situations and a handful of watched prints, with one printer, one camera and two camera positions.
+- **Camera:** set it to FHD (1920 x 1080). With a smaller picture only large tangles are found. `[inspect] area` limits the check to the bed.
+- **Graphics card:** used through DirectML (`[gpu] card` in slicemate.ini), otherwise the processor. About 0.3 s per picture on a Radeon Pro 570X.
+
+### Other alarms
+
+- **Fans, temperatures, printer state:** hotend fan too slow, nozzle or bed away from the target, chamber temperature drops, pause, printer needs help or does not answer. `[values] use = off` ends them.
+- **Warping (experimental):** a message when a corner has lifted by about 0.4 mm and again at 1 mm, in the first 10 mm of height. It needs a straight edge of at least 3 cm turned to the camera, a filament in another colour than the bed, and `camera_model.json`, the measured position of your camera. **SliceMate has no tool to measure the camera yet, so for now this alarm stays off on other PCs.** Developed on one warped and one good print. With a brim it follows the edge of the brim and does not notice a part that tears off it.
+- **Part gone or moved (silent test):** only written down, no message, because it is not reliable yet. It also needs `camera_model.json`.
+- **Something on the bed (needs `[inspect] area`):** the warm-up pictures are compared with older pictures of the empty bed.
+
+### Phone alarm (ntfy)
+
+Alarms can also go to your phone, with the marked picture. Install the app **ntfy** (Android, iOS), subscribe to a topic with a long random name, and put the same name into `slicemate.ini` under `[phone]`. Test: `uv run slicemate_mcp.py --cli watch phone_test`
+
+- The topic works like a password: anyone who knows it can read the messages. Never publish `slicemate.ini`.
+- Message and picture go through the server in `[phone] server` (default: the public ntfy.sh, which keeps pictures for a few hours). `picture = off` sends text only. You can also run your own ntfy server.
+
+### Live page
+
+`print_watch start` opens the live page in the browser (`[page] open = off`: only gives the address) at an address such as `http://127.0.0.1:8767/`: newest picture (also full screen), live video, the print in 3D from its real lines, growing with the part (a simple vase when the print file is not found on this PC), finish time, temperatures of nozzle, bed and chamber with their curves, fans, speed, flow, height, spaghetti score, alarms and, after the print, the time-lapse. Values the printer does not report are left out. A camera picture is shown only while it is new (at most 30 seconds or three intervals old). It opens only on this PC and ends by itself 30 minutes after nobody uses it any more. Use it instead of the camera view in the Prusa app: a second viewer disturbs the camera stream.
+
+**Chamber temperature and filtration fan** are not reported by PrusaLink. The printer can send them itself: on the printer open Settings > Network > Metrics & Log, enter the address of this PC and a port, and switch on `chamber_temp` and `xbe_fan` in the Metrics List. With `pos_x`, `pos_y` and `pos_z` the nozzle on the live page follows the real one, about 0.4 s late. Without them it follows the printer's place in the print file (sent by default, usually right to within a second; text G-code only). The printer forgets switched-on metrics when it restarts. Switched on 36 to 72 minutes after its start, they can stay silent for up to 36 minutes (firmware 9.2.0). Put the same port into `slicemate.ini` under `[metrics]`. SliceMate only listens, and only while a print runs. PrusaPATuner uses the same way: use the same port, SliceMate stays away during its tests.
+
+### Time-lapse
+
+After the print the pictures become `timelapse.mp4` in the run's folder (without the warm-up, at most 40 seconds plus a still picture at the end), encoded on the graphics card if it can, otherwise on the processor. Again for the newest run: `--cli watch timelapse`
+
+### Your verdict on alarms
+
+"Real failure" and "False alarm" on the live page (or in the chat), and "missed" for a failure without an alarm. The verdicts and pictures are kept in `watch\feedback`. From them SliceMate says whether another `[inspect] limit` would fit better; it never changes the limit itself.
+
+### slicemate.ini (optional)
+
+Settings that differ from PC to PC. Create the file next to the script (or in the data folder); without it the defaults below apply.
+
+```ini
+[gpu]
+; primary = the card that drives the main screen, part of a card's name (e.g. 570X), or off
+; used by the spaghetti detection
+card = primary
+
+[watch]
+; seconds between two pictures
+interval = 10
+; video after every print: on or off
+timelapse = on
+
+[inspect]
+; spaghetti detection: on or off; limit = score (0 to 1) that counts as a failure, higher = fewer alarms
+use = on
+limit = 0.25
+; corners of the part of the picture that counts, "x,y x,y x,y ..." in percent from the top left, empty = everything
+; belongs to one camera position
+area =
+
+[values]
+; alarms for fans, temperatures and printer state: on or off
+use = on
+
+[warp]
+; warping alarm: on, silent (only written down) or off; needs camera_model.json
+use = on
+
+[expect]
+; is the part still in its place: silent (only written down), on or off; needs camera_model.json
+use = silent
+
+[phone]
+; ntfy topic, empty = no phone messages; keep it secret
+topic =
+server = https://ntfy.sh
+picture = on
+
+[page]
+; port of the live page on this PC, or off
+port = 8767
+; open the page in the browser when a watch starts: on or off
+open = on
+; live video on the page: on or off
+video = on
+; age of the camera picture in seconds; the 3D model waits that long
+delay = 0.7
+; get the print file from the printer when it is not on this PC: off, warmup (stops when the print begins) or always
+fetch = off
+; view_turn, view_tilt, view_lean, view_distance, view_size: set with the sliders under "Angle" on the page
+
+[metrics]
+; port to which the printer sends its metrics (chamber temperature, filtration fan, position), or off
+port = off
+
+[tools]
+; full, or small: about 30 tools with short descriptions, for small local models
+set = full
+
+[tips]
+; message when a print preset for strong parts is selected: on or off; word = the word in its name
+use = on
+word = STRONG
+```
+
+**Tips for strong parts (since 2.8.5):** nozzle temperature and fan belong to the filament preset, so a "strong" print preset cannot set them. When a print preset with the word STRONG is selected, SliceMate shows one Windows notification with the filament settings that would add strength (PLA: hotter nozzle up to 250 °C and the manufacturer's limit from the preset notes, less fan; PETG, PCTG and flexible filament: hotter within the maker's range, less fan for PETG and PCTG; ABS, ASA, PC, HIPS: less fan, warm chamber; nothing for carbon or glass filled filament). `prusaslicer_status` and `select_preset` give the same tip as `strength_tip`. Nothing is changed.
+
+`uv run slicemate_mcp.py --cli gpu` shows the graphics cards and the one that is chosen.
+
 ## Settings in the script
 
 All values you may want to change are in the block **USER SETTINGS (edit here)** at the top of `slicemate_mcp.py`; every other constant follows right below it (version / files and folders, fixed values and tables, runtime state). Use a decimal point in the script.
@@ -447,7 +602,7 @@ Open a saved project in PrusaSlicer, then run:
 
 ```powershell
 $w='--with'; $a=@($w,'mcp<2',$w,'winrt-runtime',$w,'winrt-Windows.Foundation',$w,'winrt-Windows.Foundation.Collections',
-  $w,'winrt-Windows.Media.Ocr',$w,'winrt-Windows.Graphics.Imaging',$w,'winrt-Windows.Storage.Streams',$w,'winrt-Windows.Globalization')
+  $w,'winrt-Windows.Media.Ocr',$w,'winrt-Windows.Graphics.Imaging',$w,'winrt-Windows.Storage.Streams',$w,'winrt-Windows.Globalization',$w,'pillow',$w,'numpy')
 uv run -q @a python test_live.py            # all tests (about 5 min)
 uv run -q @a python test_live.py --offline  # only the tests without PrusaSlicer
 uv run -q @a python test_live.py --only reset,basics   # only these test groups (names as in run(...))
@@ -526,10 +681,12 @@ The version is in `slicemate_mcp.py`, `mcpb/manifest.json` and `mcpb/pyproject.t
 | `printer_camera`: ffmpeg not found | Install ffmpeg (`winget install Gyan.FFmpeg`), then restart the Claude app |
 | `PrusaSlicer's interface is not set to English` | In PrusaSlicer: Configuration > Language > English, then restart PrusaSlicer |
 | Wrong settings after a PrusaSlicer update | Delete `settings_index.json` or call `rebuild_index`; run the tests |
+| Spaghetti detector does not run | `models\obico\model.onnx` missing or in the wrong folder, or the packages could not be downloaded; see `inspect.log` in the run's folder |
+| Live page shows a vase, not the model | The print file is not on this PC under the same name and size |
 
 ## Contributing and security
 
-Issues and pull requests are welcome. Please run the offline tests before a pull request. Never post `prusalink.json`, passwords, one-time codes or your printer's address in an issue.
+Issues and pull requests are welcome. Please run the offline tests before a pull request. Never post `prusalink.json`, `slicemate.ini` (it contains your ntfy topic), passwords, one-time codes or your printer's address in an issue.
 
 ## Acknowledgements
 
@@ -550,6 +707,16 @@ A big thank you to everyone behind the projects below for the effort they put in
 
 The features listed are the ideas these projects inspired.
 
+**The print watcher** builds on the work of others, too:
+
+- [Obico](https://github.com/TheSpaghettiDetective/obico-server) (formerly The Spaghetti Detective; AGPL-3.0): the failure detection model that makes the spaghetti detection possible. You download it from Obico; SliceMate brings its own code around it
+- [Mainsail](https://github.com/mainsail-crew/mainsail) (Mainsail Crew): the idea of a dashboard with cards for the live page
+- [PrusaPATuner](https://github.com/CNCKitchen/PrusaPATuner) (CNC Kitchen, Stefan Hermann): the look of the first live page, and the way to receive the printer's own metrics
+- [Prusa-Firmware-Buddy](https://github.com/prusa3d/Prusa-Firmware-Buddy) (Prusa Research): the published firmware source, which shows what the printer reports
+- [libbgcode](https://github.com/prusa3d/libbgcode) (Prusa Research), [heatshrink](https://github.com/atomicobject/heatshrink) (Atomic Object) and [MeatPack](https://github.com/scottmudge/OctoPrint-MeatPack) (Scott Mudge): the formats inside binary G-code; SliceMate reads them with its own decoder
+
+**Software it uses:** [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) (MIT), [PyWinRT](https://github.com/pywinrt/pywinrt) (MIT), [uv](https://docs.astral.sh/uv/) (MIT or Apache-2.0), [ONNX Runtime](https://github.com/microsoft/onnxruntime) with DirectML (MIT), [Pillow](https://pillow.readthedocs.io) (MIT-CMU), [NumPy](https://numpy.org) (BSD-3-Clause), [FFmpeg](https://ffmpeg.org/) (LGPL / GPL) and [ntfy](https://github.com/binwiederhier/ntfy). None of them is included in this repository.
+
 **AI contributor:** [Claude](https://github.com/claude) (Anthropic), models "Opus" and "Fable"
 
 ## License
@@ -557,5 +724,7 @@ The features listed are the ideas these projects inspired.
 [GNU AGPL v3](LICENSE) or later. Copyright (C) 2026 gitCyrano5623.
 
 `prusaslicer_manual.json`, `manual_builder/defs.json` and the rules in `manual_builder/rules.py` are derived from the [PrusaSlicer](https://github.com/prusa3d/PrusaSlicer) sources (AGPL v3, Copyright Prusa Research and contributors).
+
+Obico's failure detection model is not included. It has its own license (AGPL-3.0) and its own authors.
 
 Changes per version: [CHANGELOG.md](CHANGELOG.md).

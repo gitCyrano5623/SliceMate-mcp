@@ -1,7 +1,9 @@
 recipes/*
-!recipes/sofa-riser-strong.json
+!recipes/strong-part.json
 # private: printer address, optional clear-text login
 prusalink.json*
+slicemate.ini*
+camera_model.json*
 # created by the server while you use it
 backups/
 calibration/
@@ -15,6 +17,10 @@ snapshots/
 preset_cache.json*
 print_feedback.jsonl*
 spools.json*
+project_wishes.json*
+sent.json*
+watch/
+*.onnx
 *.log
 # PrusaSlicer sources fetched for the manual build
 manual_builder/*.cpp
@@ -23,3 +29,5 @@ __pycache__/
 .venv/
 probe/
 _to_delete/
+_rollback/
+_research/

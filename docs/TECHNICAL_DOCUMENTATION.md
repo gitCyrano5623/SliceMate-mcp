@@ -1,6 +1,6 @@
-# SliceMate-mcp v2.7.3: Technical Documentation
+# SliceMate-mcp v2.8.12: Technical Documentation
 
-Documents v2.7.3. Sections marked "Added in" or "since" describe the version in which a part was introduced.
+Documents v2.8.12. Sections marked "Added in" or "since" describe the version in which a part was introduced.
 
 ## 1. Overview
 
@@ -8,7 +8,7 @@ SliceMate-mcp (formerly PrusaSlicer Live MCP) is a local Model Context Protocol 
 
 | Item | Value |
 | --- | --- |
-| Version | 2.7.3 |
+| Version | 2.8.12 |
 | Target | PrusaSlicer 2.9.8 with the interface set to English, FFF printers, Windows 11 26H2 64-bit |
 | Tested on | PrusaSlicer 2.9.8 (English) and Prusa CORE One+ Gen2, Windows 11 26H2, monitors at 216 DPI (5K) and 144 DPI. Other setups may work but are untested |
 | Transport | MCP over stdio, started by the Claude desktop app via `uv run` |
@@ -576,6 +576,8 @@ Tested: the already-running path (no second process, 5/5) and the real start (T6
 | `post_process =` (empty) | A profile may name scripts that run after the export; they never run here |
 | `binary_gcode = 0` | The CLI would write binary G-code when the printer supports it; the MCP's G-code tools read ASCII only |
 
+**Shrinkage compensation (2.7.9).** On the command line PrusaSlicer 2.9 does not apply `filament_shrinkage_compensation_xy` / `_z`: `Print::apply` asks for the used extruders before the first objects exist. `shrink_model` therefore scales a temporary copy with PrusaSlicer's formula 100 / (100 - percent): the build items of a 3MF around their own middle (Z from the bed), an STL directly, STEP / OBJ / AMF after conversion to a mesh by PrusaSlicer. The slicer gets 0 %, so that a corrected PrusaSlicer would not compensate twice, and `shrink_restore` writes the real values back into the G-code. The result has `shrinkage` with both percentages.
+
 Output is `slices/<model>_<time>.gcode`, never overwritten; copies (`--duplicate`, arranged), scale and Z rotation are options. A run longer than about 100 s continues in the background (`slice_file_status`). Live test: a 20 mm cube sliced with the reindeer config, the change applied, a planted post-process script did not run, the GUI unchanged.
 
 ### 4.39 Plate builder
@@ -739,7 +741,7 @@ Models that are not watertight are refused. Limits: 600,000 triangles, straight 
 
 PrusaSlicer loads `%APPDATA%\PrusaSlicer\filament\*.ini` at its start and fills missing keys with built-in defaults. A new preset is therefore a complete copy: a user preset file as it is, or a system preset with its inheritance resolved and `inherits` set to it. Changes are converted from GUI notation. PrusaSlicer's CLI loads a temporary copy first; only then the file is created, in exclusive mode, so an existing preset cannot be overwritten.
 
-Until 2.7.2 this was the only write into PrusaSlicer's own folders (user decision 2026-12-24). Since 2.7.3 a calibration also updates the preset that `calibration_preset` made for it, and no other (4.63).
+Until 2.7.2 this was the only write into PrusaSlicer's own folders (user decision 2026-12-24). Since 2.7.3 a calibration also updates the preset that `calibration_preset` made for it (4.63), and since 2.8.0 the own filament preset it was started for. The file from before is kept, no other preset is changed, system presets never.
 
 ### 4.54 Restoring values after a comparison (fix in 2.3.0)
 
@@ -855,15 +857,59 @@ A second test for the extrusion multiplier, beside the quick flow tiles (4.x cal
 
 **Session.** `calib_session_start` recognises such a preset (`preset_first`: one of the user's own presets with a version line; named with `filament`, or the selected one) and marks the session `preset_first`. `preset_first_config` builds the settings file with `selected_config(filament=..., out=...)`: printer and print preset as selected in PrusaSlicer, the filament preset as saved. `calib_preset_refresh` does this again before every test and stops when another nozzle is selected or the version line is gone; `preset_nozzle_note` warns when the preset's own condition names another nozzle. The temperature test covers the data sheet range unless a range is asked for.
 
-**Updating (`filament_preset_update`).** Only a preset with a version line is accepted. The new file is checked by PrusaSlicer's CLI as a temporary copy; the old file is copied to `PRESET_VERSIONS_DIR` (`<name>_v<version>_<time>.ini`); the new one replaces it in one step (`.tmp` + rename). Pressure advance is one line at the end of the start G-code for the calibrated nozzle (`add_pressure_advance`). Not while a PrusaSlicer main window is open (`slicer_open`): PrusaSlicer reads presets only at its start and writes its own state back when the user saves.
+**Existing presets (v2.8.0).** `preset_first` accepts every preset of the user's own; without a version line it counts as 1.0.0 when its notes say Fully Calibrated, else as 0.1.0, and the first change writes the first version line. `calibration_finish` without `name` writes into the existing preset also for a session started from a file; a system preset is refused. `preset_warning` points out a preset calibrated for another nozzle.
+
+**Updating (`filament_preset_update`).** Only presets of the user's own are accepted; a title comment in the first line is kept. The new file is checked by PrusaSlicer's CLI as a temporary copy; the old file is copied to `PRESET_VERSIONS_DIR` (`<name>_v<version>_<time>.ini`); the new one replaces it in one step (`.tmp` + rename). Pressure advance is one line at the end of the start G-code for the calibrated nozzle (`add_pressure_advance`). Not while a PrusaSlicer main window is open (`slicer_open`): PrusaSlicer reads presets only at its start and writes its own state back when the user saves.
 
 **Sync (`calib_preset_sync`).** Called after every reading (`calib_session_read`), after PATuner values are stored, before every test and at the finish. It writes the valid results where the preset still has other values; the first layer temperature keeps its distance. Nothing differs: nothing written, no new version. A failure is kept as `preset_pending` in the session; the next test is not sliced before the preset has the results.
 
 **Finish (`calib_preset_finish`).** Every step of the level must be done or left out ("copied" and "outdated" count as open). Plan first; with `confirm` the preset is synced, the control block is sliced and checked (`calib_control`), and the final version line is written. No other preset is created; `name` and `base` are refused.
 
+**Status line (v2.7.24).** `Calibration: Fully | Partly | DataSheet Calibrated (<nozzle>, <date>)` below the first line of the notes (`CALIB_STATUS_RE`). `calibration_preset` writes DataSheet, the sync Partly, the finish Fully (levels in `CALIB_STATUS_FULL`; quick and single tests stay Partly). For a session on another preset `calib_status_mark` changes only that line, and only when it exists: after a result, a skip, PATuner values and at `calibration_cycle` status. Fully then needs the results in the saved preset. Not while PrusaSlicer is open; the old file goes to `PRESET_VERSIONS_DIR`.
+
 **Pre-print check.** `preset_calibration_note` gives a warning (never a blocker) when the file's filament preset has a version line that is not final. A calibration test (step list next to the file) gets none.
 
 **Limits.** The calibration tests still set the first layer to the test temperature, as before. The session's results are still passed to `calibration_build`; after the sync they equal the preset. A complete printed calibration in this mode has not been done yet: the offline suite simulates the slicer, and one run with the real PrusaSlicer on a copy of a preset folder covered preset, temperature test, update and control print.
+
+### 4.64 Print watcher and PC settings (2.7.4)
+
+**Process.** `print_watch("start")` starts this script again with `--watch <folder> <interval>` (hidden console, own process group, outside the Claude app's job object where Windows allows it). `watch_loop` keeps one ffmpeg open on the RTSP stream (`camera_stream`, one JPEG per interval through a pipe, cut by `jpeg_split`), asks `link_status` every `WATCH_STATUS_S` seconds and writes `frame_*.jpg`, `live.jpg`, `frames.jsonl` and `state.json` (heartbeat). A stream that ends or hangs is opened again; status errors are counted, not fatal.
+
+**End.** Print over (`WATCH_OVER` after `WATCH_ACTIVE`, plus `WATCH_TAIL_S`), a file named `stop` in the folder, no print or no printer for `WATCH_WAIT_MIN` minutes. A run without a heartbeat for `WATCH_DEAD_S` seconds is reported as not running. Only one watcher at a time.
+
+**PC settings.** `user_setting` reads `slicemate.ini`, defaults in `USER_INI`. `gpu_cards` lists the cards through DXGI (index = DirectML device number, 0 = main screen); `gpu_choice` applies `[gpu] card` and falls back to the processor with a note.
+
+**Limits.** Z and progress are as old as the last status (up to 5 s).
+
+### 4.65 Print inspection (2.7.5, experimental)
+
+**Start (2.8.6).** The watcher itself starts the inspection and keeps it running (`InspectKeeper`, called every 5 s from `watch_loop`): up to 4 starts, 10 s apart, again when the process ends or gives no sign of life for 60 s, one notification when it does not run at all. Output of uv goes to `inspect.log`. `inspect_pythons` gives the Python of SliceMate first and uv's 3.12 as the reserve. Reason: the Claude app is a packaged app, Windows redirects its AppData folder, and uv then stopped with exit code 2 ("Missing expected target directory for Python minor version link"), unseen, because its output was thrown away. A second inspection of the same run ends by itself; alarms are kept after a restart.
+
+**Position of the nozzle (2.8.6).** `PrinterMetrics` keeps the newest position (`nozzle`, at most 1 s old) and the way in steps of 0.2 s (`new_way`). The watcher writes `nozzle: [x, y, z]` into each line of `frames.jsonl` and the way into `nozzle.jsonl` (`[t, x, y, z]`, same clock as `t`). The position belongs to the moment the picture arrived; the delay of the camera stream is not measured yet, that is what `nozzle.jsonl` is for.
+
+**Process.** After the watcher, `inspect_start` starts this script with `--inspect <folder>` through uv, with `INSPECT_PACKAGES` (onnxruntime-directml, pillow, numpy) added for this process only. `inspect_loop` follows `frames.jsonl`, judges pictures taken in state PRINTING, writes `inspect.jsonl` (score per picture) and `inspect.json` (state, shown by `print_watch status`) and ends with the watcher.
+
+**Why parts.** The model scales its input to 416 x 416. In the whole FHD picture a 2 cm tangle scored 0.12 to 0.15 and one behind the crossbar 0.05. `inspect_parts` cuts squares of 640 pixels (of 1080), overlapping, three times with shifted cuts (22 parts): the same cases score 0.30 or more. A larger model input did not help.
+
+**Alarm rule.** `INSPECT_HITS`: 3 of the last 5 pictures at or above the limit (0.25). `INSPECT_AGAIN_MIN` between two alarms. A backlog is skipped, only the newest pictures count.
+
+**Graphics card.** `gpu_choice`; DirectML, else the processor. The result is the same on both.
+
+**Limits.** Tested on 2026-12-27 with 36 pictures of real ASA tangles in four situations and the 580 pictures of one good print: the tangles always scored 0.30 or more; one good picture scored 0.40 (rough surface under the nozzle), one 0.21, all others 0.17 or less, no alarm. Tall parts, supports, other colours and other camera positions are untested.
+
+### 4.66 Around the watched print (2.7.6, experimental)
+
+**Camera.** ffmpeg drops damaged pictures (`-flags -output_corrupt`). A second viewer (measured 2026-12-27) causes decoder errors in the new connection. After the print `watch_loop` continues for `WATCH_TAIL_S`, and up to `WATCH_TAIL_MAX_S` while no picture has arrived since the end.
+
+**Time-lapse.** `watch_main` calls `timelapse` after the watcher (`[watch] timelapse = off` prevents it). `timelapse_pick` starts at the first three pictures in a row with Z between 0.05 and 1 mm and thins evenly to `TIMELAPSE_MAX_S`. The JPEG files go into ffmpeg's standard input. `TIMELAPSE_ENCODERS` are tried by the card's name, then libx264.
+
+**Phone.** `phone_send`: one HTTP PUT to `<server>/<topic>` with title, message and the picture (at most 1280 px). Any error is returned as text without the topic and never stops the inspection.
+
+**Live page.** `--page` runs `page_server`, bound to 127.0.0.1. Requests with another Host header are refused; changes need the header `X-SliceMate`, which a foreign web page cannot send. Addresses are fixed, nothing from a request is used as a path. The data come from `page_data` (newest run). Since 2.7.7 `watch_values` keeps the printer's values in the state and every `WATCH_HISTORY_S` the temperatures in `values.jsonl`; the page gets at most `PAGE_POINTS` of them. The glow of the drawn nozzle follows its real temperature, the drawn fans turn 60 times slower than the real ones. Movement stops when the system asks for reduced motion. `live_picture` (2.7.8) says whether `live.jpg` is fresh: the watcher runs and the file is younger than `PAGE_FRESH_S` or three intervals; otherwise the page shows a text instead.
+
+**Printer metrics (2.7.10).** `PrinterMetrics` listens on UDP `[metrics] port` for `chamber_temp`, `chamber_ttemp` and `xbe_fan` (fan 3 = filtration; firmware `xbuddy_extension.cpp`). The port is opened exclusively, only while a print runs and not for file names of PrusaPATuner (`METRICS_OTHER`), and closed when the print is over. Values older than `METRICS_FRESH_S` are dropped.
+
+**Verdicts.** `feedback` writes `watch/feedback/feedback.jsonl` and a copy of the picture. `alarm_level` is the third highest of the last five scores: the limit at which the alarm would just have come. `limit_advice` proposes the middle between the highest false and the lowest real level; when they overlap it says that the limit cannot separate them.
 
 ## 5. Safety model
 
@@ -1131,6 +1177,40 @@ SliceMate does not call or need it. Claude uses it beside SliceMate for files, p
 
 | Version | Changes |
 | --- | --- |
+| 2.8.12 | `TIPS_NOT` |
+| 2.8.11 | `calib_before` (`CALIB_BEFORE`, `before_printing`), `PREVIEWS` / `preview_check` (`outdated_preview`), `project_wishes` (project_wishes.json), `visible_paint`, tips for PETG / PCTG / FLEX (`TIPS_*`), `TOOLS_SMALL` |
+| 2.8.10 | Page: `track` (the real position is followed along the lines of the file), `piece`, `hear` (clocks of printer and PC); the watcher sends positions and place in the file together |
+| 2.8.9 | `WarpCheck` (`WARP_*`): lower edge of the part against the bed, ends compared with the middle; `warp.jsonl`, `warp_*.jpg` per run, `[warp] use` |
+| 2.8.8 | `FineDetail` (`FINE_*`), `file_place` (metric `sdpos`), `steered` on the page, places of the lines behind the data in `paths.bin` (`facts.places`), `page_show`, `ShapeCheck.catch_up` |
+| 2.8.7 | `camera_model`, `ShapeCheck` (shadow of the print file on the bed against the free bed seen, `SHAPE_*`), `shape.jsonl` per run, `[expect] use` |
+| 2.8.6 | `InspectKeeper`, `inspect_pythons`, `inspect_launch`: the inspection starts reliably and is kept running; position of the nozzle in `frames.jsonl` and `nozzle.jsonl` |
+| 2.8.5 | `strength_tip`, `tips_loop`: tips for a strong print preset (see README) |
+| 2.8.4 | `print_started`: progress without a remaining time is not a start |
+| 2.8.3 | `job_file` (size 0 in the job: asks the file until its size is stable, `OUTLINE_TRIES`, `OUTLINE_PAUSE_S`), `print_started` (nozzle target of 170 or less = warm-up), `OUTLINE_BEGUN` |
+| 2.8.2 | `MidAirRule` (grid `MID_AIR_MM`, rows as big integers), `BedCheck`, `bed_learn`, `bed_files` (pictures in `watch\bed`), `view_eye`; browser `aim`, `spotEye`, `locked` |
+| 2.8.1 | `nozzle_points` (metrics packet to positions), `NozzleFeed` (UDP 127.0.0.1, page port + 1), page address `/nozzle` (server-sent events), browser `where` with `LAG`; fallback `follower` |
+| 2.8.0 | `preset_first` accepts every preset of the user's own (`lines`), `preset_warning`, `filament_preset_update(check=...)`, `calibration_finish` without `name` changes the existing preset; 95 tools |
+| 2.7.24 | `calib_status_get`, `calib_status_text`, `calib_status_of`, `calib_status_mark`, `calib_status_add`; `filament_preset_update(status=...)`; 95 tools |
+| 2.7.23 | `paths.bin`: last byte of a line = speed in mm/s; page `follower` runs on time instead of length; 95 tools |
+| 2.7.22 | `view_size` in `VIEW_RANGE`; 95 tools |
+| 2.7.21 | `view_angles`, `view_save` (POST `/view`), `user_settings_write` (keeps comments), limits `VIEW_RANGE`; 95 tools |
+| 2.7.20 | `ValueGuard`, `guard_loop` (own process `--guard`, reads only `state.json`), limits `GUARD_*`; 95 tools |
+| 2.7.19 | Slider styles for Firefox (`::-moz-range-*`); 95 tools |
+| 2.7.18 | `paths_of` (16 bytes per line, printing order, `paths.bin`), WebGL 2 view with one instanced bar per line, drawn only on changes; `print_events`, `print_history`, `/history`, `/run/<id>/...`; request bodies are read before a refusal; 95 tools |
+| 2.7.17 | `LiveVideo`: second camera connection of the page process, JPEG pictures as multipart stream at `/live.mjpg`; 95 tools |
+| 2.7.16 | `inspect_area`, `in_area`: a find counts when its middle lies in the polygon; the best find inside is used even if one outside scores higher; 95 tools |
+| 2.7.15 | Live page on one screen from 1200 x 700 (style block for wide windows); 95 tools |
+| 2.7.14 | Object on the live page: helper process `--outline`, `outline_of` (front view as bit rows, 0.25 mm, up to 240 bands), `bgcode_blocks` / `heatshrink_decode` / `meatpack_decode`, `print_object` (layer = lowest of the last three heights), `sent.json`, `fetch_print_file`; 95 tools |
+| 2.7.13 | `started` in the page script: print temperature and z below 5 mm, or progress above 0; 95 tools |
+| 2.7.12 | Temperature chart with fixed scales (`LEFT`, `RIGHT` in the page script), chamber on the right; 95 tools |
+| 2.7.11 | Shrinkage test with the compensation of the preset: `shrinkage_from` uses the sizes measured in the G-code; 95 tools |
+| 2.7.10 | One temperature chart, three fans, printer metrics; 95 tools |
+| 2.7.9 | Shrinkage compensation for slices without the window; 95 tools |
+| 2.7.8 | Live page in the style of PrusaPATuner, only new pictures; 95 tools |
+| 2.7.7 | Live page redesigned, temperature curves, more printer values; 95 tools |
+| 2.7.6 | Live page, time-lapse, phone alarm (ntfy), verdicts; 95 tools |
+| 2.7.5 | Experimental spaghetti detector on the watcher's pictures; 95 tools |
+| 2.7.4 | Print watcher `print_watch`, `slicemate.ini`, choice of the graphics card; 95 tools |
 | 2.7.3 | Preset first: `calibration_preset` (own preset from a base filament and the data sheet, version 0.1.0), results written into it step by step, `calibration_finish` makes it 1.0.0; 94 tools |
 | 2.7.2 | Flow blocks: `calibration_build` kind `flow_blocks` (thick blocks on rafts, printed one after another, 5 % steps, fine run with `step=2`); 93 tools |
 | 2.7.1 | Feedback insights (`print_feedback_insights`), stand check in `printability_check`, `plate_fill`, strength by level and load in `profile_recommend`; 93 tools |

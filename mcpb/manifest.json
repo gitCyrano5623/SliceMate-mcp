@@ -2,9 +2,9 @@
   "manifest_version": "0.4",
   "name": "slicemate-mcp",
   "display_name": "SliceMate for PrusaSlicer",
-  "version": "2.7.3",
+  "version": "2.8.12",
   "description": "Read and change settings live in the project open in PrusaSlicer (unofficial, Windows only)",
-  "long_description": "SliceMate lets Claude read and change settings live in the project currently open in PrusaSlicer 2.9.8 on Windows 11. PrusaSlicer must be set to English. It can show where a setting is, guide you through a filament calibration, compare variants, explain settings, check G-code for risks, and save and restore snapshots of all settings.\n\nPrinter control is optional and off by default. Your files are kept in the folder `SliceMate` in your user folder.\n\nUnofficial community project, not affiliated with Prusa Research or Anthropic. Do not use it together with a manual SliceMate setup.",
+  "long_description": "SliceMate lets Claude read and change settings live in the project currently open in PrusaSlicer 2.9.8 on Windows 11. PrusaSlicer must be set to English. It can show where a setting is, guide you through a filament calibration, compare variants, explain settings, check G-code for risks, and save and restore snapshots of all settings.\n\nIt can also watch a print with the printer camera (experimental): spaghetti detection with Obico's model (downloaded separately), alarms on the PC and the phone, a live page in the browser and a time-lapse. It never controls the printer while watching.\n\nPrinter control is optional and off by default. Your files are kept in the folder `SliceMate` in your user folder.\n\nUnofficial community project, not affiliated with Prusa Research or Anthropic. Do not use it together with a manual SliceMate setup.",
   "author": {
     "name": "gitCyrano5623",
     "url": "https://github.com/gitCyrano5623"
@@ -136,6 +136,10 @@
     {
       "name": "printer_camera",
       "description": "Picture from the printer camera (Prusa Buddy3D, RTSP) as PNG: one frame, taken in about 2-4 s, also saved as screenshots/camera.png"
+    },
+    {
+      "name": "print_watch",
+      "description": "Watches a running print with the printer camera: spaghetti detection, alarms on the PC and the phone, live page, time-lapse; never controls the printer"
     },
     {
       "name": "gcode_risk_report",
@@ -414,7 +418,9 @@
     "prusaslicer",
     "prusa",
     "slicer",
-    "3d-printing"
+    "3d-printing",
+    "spaghetti-detection",
+    "print-monitoring"
   ],
   "license": "AGPL-3.0-or-later",
   "compatibility": {

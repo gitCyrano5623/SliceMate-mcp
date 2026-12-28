@@ -1,6 +1,6 @@
 """
 SYNOPSIS
-    test_live.py v2.7.3 - test suite for slicemate_mcp.py
+    test_live.py v2.8.12 - test suite for slicemate_mcp.py
 
 WHAT IT TESTS
     Part 1, offline (no PrusaSlicer needed): name matching for OCR text (norm, similar), value
@@ -138,6 +138,51 @@ def offline():
     run("gcode postprocess", offline_postprocess)
     run("prusalink simulated", offline_prusalink)
     run("print monitoring simulated", offline_wait)
+    def tips_offline():
+        """Tips for a strong print preset (2.8.5): rules per material, message once per selection, nothing changed."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            base = m.Path(td)
+            for d in ("print", "filament", "vendor"):
+                (base / d).mkdir()
+            (base / "print" / "0.20mm STRONG @X.ini").write_text("perimeters = 5\n", encoding="utf-8")
+            (base / "vendor" / "V.ini").write_text("[print:*common*]\na = 1\n[print:0.20mm SPEED]\na = 1\n[filament:Sys PLA]\nfilament_type = PLA\n"
+                                                   "temperature = 215\nmin_fan_speed = 100\n", encoding="utf-8")
+
+            def fil(name, kind, temp, fan, notes):
+                (base / "filament" / f"{name}.ini").write_text(f"filament_type = {kind}\ntemperature = {temp}\nmin_fan_speed = {fan}\n"
+                                                               f"filament_notes = \"{notes}\"\n", encoding="utf-8")
+            fil("My_PLA", "PLA", 235, 80, "KEY\\n- Print temp: 200-275°C\\n- Fan speed: 80-100%")
+            fil("Low_PLA", "PLA", 205, 85, "- Print temp: 185-210°C")
+            fil("Easy_Wood", "PLA", 195, 85, "- Print temp: 190-240°C")
+            fil("My_ASA", "ASA", 265, 15, "- Print temp: 220-270 deg C\\n- Fan speed: 0-30%")
+            fil("My_PETG", "PETG", 240, 30, "- Print temp: 235-255 deg C")
+            fil("Done_PLA", "PLA", 250, 30, "- Print temp: 200-275°C")
+            strong = "0.20mm STRONG @X"
+
+            def ch(name, **kw):
+                return {c["key"]: c["suggested"] for c in m.strength_tip(strong, name, base, **kw)["changes"]}
+            check("tips: PLA nozzle and fan", ch("My_PLA") == {"temperature": 250, "min_fan_speed": 30}, ch("My_PLA"))
+            check("tips: manufacturer limit wins", ch("Low_PLA") == {"temperature": 210, "min_fan_speed": 30}, ch("Low_PLA"))
+            check("tips: ASA only fan", ch("My_ASA") == {"min_fan_speed": 0}, ch("My_ASA"))
+            check("tips: wood and finished PLA unchanged", ch("Easy_Wood") == ch("Done_PLA") == {})
+            sysm = m.strength_tip(strong, "Sys PLA", base)
+            check("tips: no range in the notes = no nozzle value", [c["key"] for c in sysm["changes"]] == ["min_fan_speed"] and
+                  "no manufacturer range" in sysm["hints"][0], sysm)
+            check("tips: only for a strong preset", m.strength_tip("0.20mm SPEED", "My_PLA", base) is None and
+                  m.strength_tip("0.20mm HEADSTRONGER", "My_PLA", base) is None and m.strength_tip(None, "My_PLA", base) is None)
+            t = m.strength_tip(strong, "My_PLA", base, changed=["filament"])
+            check("tips: message fits a notification", len(t["message"]) <= 240 and "235 → 250 °C" in t["message"] and "unsaved" in t["note"], t)
+            check("tips: names", "0.20mm SPEED" in m.preset_names("print", base) and strong in m.preset_names("print", base) and
+                  "*common*" not in m.preset_names("print", base) and "Sys PLA" in m.preset_names("filament", base))
+            m.TIPS_NAMES.clear()
+        sent, st = [], {}
+        step = lambda s: m.tips_step(st, s, lambda x: {"message": x[2]} if x[1] == "S" else None, lambda a, b: sent.append(b) or True)
+        for s in (None, (1, "S", "a"), (1, "S", "b"), (1, "S", "b"), (1, "S", "b"), (1, "N", "b"), (1, "N", "b"), (1, "S", "b"), (1, "S", "b"), (2, "S", "b"), (2, "S", "b")):
+            step(s)
+        check("tips: once per selection, not while scrolling", sent == ["b", "b"], sent)
+        check("tips: defaults", m.USER_INI["tips"] == {"use": "on", "word": "STRONG"})
+    run("tips", tips_offline)
     run("mesh synthetic", offline_mesh)
     run("camera offline", offline_camera)
     run("gcode risk synthetic", offline_risk)
@@ -177,6 +222,33 @@ def offline():
     run("v2.7.3 offline", offline_v273)
     run("v2.7.3 offline, session", offline_v273_session)
     run("v2.7.3 offline, preset update", offline_v273_update)
+    run("v2.7.4 offline", offline_v274)
+    run("v2.7.5 offline", offline_v275)
+    run("v2.7.6 offline", offline_v276)
+    run("v2.7.7 offline", offline_v277)
+    run("v2.7.8 offline", offline_v278)
+    run("v2.7.9 offline", offline_v279)
+    run("v2.7.10 offline", offline_v2710)
+    run("v2.7.11 offline", offline_v2711)
+    run("v2.7.12 offline", offline_v2712)
+    run("v2.7.13 offline", offline_v2713)
+    run("v2.7.14 offline", offline_v2714)
+    run("v2.7.15 offline", offline_v2715)
+    run("v2.7.16 offline", offline_v2716)
+    run("v2.7.17 offline", offline_v2717)
+    run("v2.7.18 offline", offline_v2718)
+    run("v2.7.19 offline", offline_v2719)
+    run("v2.7.20 offline", offline_v2720)
+    run("v2.7.21 offline", offline_v2721)
+    run("v2.7.24 offline", offline_v2724)
+    run("v2.8.1 offline", offline_v281)
+    run("v2.8.2 offline", offline_v282)
+    run("v2.8.3 offline", offline_v283)
+    run("v2.8.6 offline", offline_v286)
+    run("v2.8.7 offline", offline_v287)
+    run("v2.8.8 offline", offline_v288)
+    run("v2.8.9 offline", offline_v289)
+    run("v2.8.11 offline", offline_v2811)
     run("series offline", offline_series)
     run("project open offline", offline_project_open)
     run("cost offline", offline_cost)
@@ -2155,7 +2227,7 @@ def offline_v273():
         notes = m.notes_plain(cfg)
         rec = json.load(open(r["record"], encoding="utf-8"))
         check("preset first: version 0.1.0 with the data sheet in the notes, base note kept, record written", r["ok"] and cfg["temperature"] == "215"
-              and cfg["bed_temperature"] == "60" and notes.startswith("base note\nSliceMate preset v0.1.0, ")
+              and cfg["bed_temperature"] == "60" and notes.startswith("base note\nCalibration: DataSheet Calibrated\nSliceMate preset v0.1.0, ")
               and "data sheet (TDS 2026): nozzle 215-230 deg C (set 215, the base has 210, first layer 220); bed 50-60 deg C (base value 60 kept); density 1.25 g/cm3; "
                   "drying: 4 h at 50 deg C; colour Signal White" in notes
               and [v["version"] for v in m.preset_versions(notes)] == ["0.1.0"] and rec["ranges"]["temperature"] == [215.0, 230.0]
@@ -2228,9 +2300,9 @@ def offline_v273_session():
         m.CALIB_DIR, m.PRESET_DIR = d / "calibration", d / "calibration" / "presets"
         m.calibration_build, m.validate_ini, m.find_prusaslicer_console = fake, (lambda p, e=None, **k: {"ok": True}), (lambda: None)
         r = m.calibration_preset("Maker PLA", "Generic PLA @X HF0.6", {"nozzle_min": 200, "nozzle_max": 230}, confirm=True)
-        check("preset first: only a user's own preset with a version line counts, the answer names the next call", "calibration_cycle(action='start', filament='Maker PLA')" in r["next"]
-              and m.preset_first("maker pla") == {"name": "Maker PLA", "version": "0.1.0", "file": str(ap / "filament" / "Maker PLA.ini")}
-              and m.preset_first("Plain") is None and m.preset_first("Generic PLA @X HF0.6") is None and m.preset_first("Nothing") is None
+        check("preset first: every preset of the user's own counts, system presets do not, the answer names the next call", "calibration_cycle(action='start', filament='Maker PLA')" in r["next"]
+              and m.preset_first("maker pla") == {"name": "Maker PLA", "version": "0.1.0", "file": str(ap / "filament" / "Maker PLA.ini"), "lines": True}
+              and m.preset_first("Plain") == {"name": "Plain", "version": "0.1.0", "file": str(ap / "filament" / "Plain.ini"), "lines": False} and m.preset_first("Generic PLA @X HF0.6") is None and m.preset_first("Nothing") is None
               and m.preset_first() is None, r)
         s = m.calib_session_start("quick", None, "maker pla")
         v = m.calib_view(s)
@@ -2254,10 +2326,10 @@ def offline_v273_session():
         os.utime(ap / "PrusaSlicer.ini", (time.time() + 9, time.time() + 9))
         b3 = m.calib_session_build(s, "temperature")
         (ap / "PrusaSlicer.ini").write_text(ini % "Printer X HF0.6")
-        f.write_text(f.read_text(encoding="utf-8").replace("SliceMate preset v", "preset v"), encoding="utf-8")
+        f.rename(f.with_suffix(".gone"))
         b4 = m.calib_session_build(s, "temperature")
-        check("preset first: another nozzle selected in PrusaSlicer or a preset without its version line stops the test", not b3["ok"] and "0.4 mm nozzle" in b3["error"]
-              and "0.6 mm high flow" in b3["error"] and not b4["ok"] and "version line" in b4["error"] and len(calls) == 2, (b3, b4))
+        check("preset first: another nozzle selected in PrusaSlicer or a preset that is gone stops the test", not b3["ok"] and "0.4 mm nozzle" in b3["error"]
+              and "0.6 mm high flow" in b3["error"] and not b4["ok"] and "not in PrusaSlicer's folder" in b4["error"] and len(calls) == 2, (b3, b4))
         note = m.preset_nozzle_note({"compatible_printers_condition": "printer_model=~/X/ and nozzle_diameter[0]==0.4 and ! nozzle_high_flow[0]"}, 0.6, True)
         check("preset first: a filament preset made for another nozzle is pointed out, a fitting or silent condition is not", "0.4 mm standard flow nozzle" in note
               and "0.6 mm high flow" in note and m.preset_nozzle_note({"compatible_printers_condition": "nozzle_diameter[0]==0.6 and nozzle_high_flow[0]"}, 0.6, True) is None
@@ -2323,6 +2395,8 @@ def offline_v273_update():
               and [v["version"] for v in lines()] == ["0.1.0", "0.1.1"] and lines()[-1]["text"] == "temperature test: temperature 225, first layer 230"
               and [v["version"] for v in m.preset_record("Maker PLA")["versions"]] == ["0.1.0", "0.1.1"] and s["preset_version"] == "0.1.1"
               and preset()["inherits"] == "Generic PLA @X HF0.6", (up, lines()))
+        check("status: DataSheet becomes Partly with the first result", m.calib_status_get(m.notes_plain(preset())) == "Partly"
+              and m.notes_plain(preset()).count("Calibration: ") == 1, preset().get("filament_notes"))
         state["open"] = True
         b_open = m.calib_session_build(s)  # nothing to write: an open PrusaSlicer does not stand in the way of a test
         r2 = m.calib_session_read(s, 12)
@@ -2366,6 +2440,8 @@ def offline_v273_update():
               and lines()[-1]["text"].endswith("; left out: flow") and sorted(os.listdir(ap / "filament")) == files == ["Maker PLA.ini", "Plain.ini"]
               and s["preset"] == "Maker PLA" and s["preset_final"] == "1.0.0" and "already" in f4["note"] and "needs_confirmation" not in f4
               and m.preset_final("1.0.0") and m.preset_final("1.1.0") and not m.preset_final("0.1.3") and not m.preset_final("1.0.1"), (f1, f2, f3, f4))
+        check("status: the finish makes it Fully", m.calib_status_get(m.notes_plain(preset())) == "Fully" and m.notes_plain(preset()).count("Calibration: ") == 1,
+              preset().get("filament_notes"))
         gcode = d / "part.gcode"
         test_file = d / "test.gcode"
         m.Path(str(test_file) + ".json").write_text("{}")
@@ -2385,15 +2461,37 @@ def offline_v273_update():
         before, n_kept = (ap / "filament" / "Maker PLA.ini").read_bytes(), len(list(m.PRESET_VERSIONS_DIR.glob("*.ini")))
         plain = 0
         try:
-            m.filament_preset_update("Plain", {"temperature": "210"}, "x")
+            m.filament_preset_update("Generic PLA @X HF0.6", {"temperature": "210"}, "x")
         except ValueError:
             plain = 1
         bad = m.filament_preset_update("Maker PLA", {"temperature": "hot", "fill_density": "20%"}, "x")
         rej = m.filament_preset_update("Maker PLA", {"temperature": "299"}, "x")
-        check("preset update: only presets made by calibration_preset; bad values and a preset PrusaSlicer refuses change nothing", plain == 1 and len(bad["errors"]) == 2
+        check("preset update: system presets are never changed; bad values and a preset PrusaSlicer refuses change nothing", plain == 1 and len(bad["errors"]) == 2
               and not rej["ok"] and "did not accept" in rej["error"] and (ap / "filament" / "Maker PLA.ini").read_bytes() == before
               and (ap / "filament" / "Plain.ini").read_text() == "filament_type = PLA\ntemperature = 205\nfilament_notes = \"mine\"\ninherits = \n"
               and len(list(m.PRESET_VERSIONS_DIR.glob("*.ini"))) == n_kept, (plain, bad, rej))
+        # v2.8.0: a preset SliceMate did not make is calibrated as it is.
+        pf = ap / "filament" / "Plain.ini"
+        full = lambda t: "filament_type = PLA\ntemperature = 205\nfirst_layer_temperature = 210\nfilament_max_volumetric_speed = 15\nextrusion_multiplier = 1\n" \
+                         f"filament_notes = \"mine\\n{t}more\"\ninherits = \n"
+        note = lambda: m.notes_plain(m.full_filament("Plain", ap)[0])
+        pf.write_text(full(""))
+        ps = m.calib_session_start("temperature", None, "Plain")
+        m.calib_session_build(ps)
+        up = m.calib_session_read(ps, 12)["preset_update"]
+        n1 = note()
+        fin = m.calibration_finish(confirm=True, filament="Plain")
+        check("existing preset: a preset without a version line gets every result itself, first line 0.1.1, notes kept, no new file", ps["preset_first"] and up["ok"]
+              and up["version"] == "0.1.1" and "temperature = 225\n" in pf.read_text() and n1.startswith("mine\nCalibration: Partly Calibrated (0.6 mm HF nozzle, ")
+              and "\nmore\nSliceMate preset v0.1.1, " in n1 and fin["ok"] and fin["version"] == "1.0.0" and m.calib_status_get(note()) == "Partly"
+              and sorted(os.listdir(ap / "filament")) == ["Maker PLA.ini", "Plain.ini"], (up, n1, fin))
+        pf.write_text(full("Calibration: Fully Calibrated (0.4 mm HF nozzle, 2026-12-01)\\n"))
+        ps = m.calib_session_start("temperature", None, "Plain", restart=True)
+        warn = m.calib_view(ps).get("preset_warning", "")
+        m.calib_session_build(ps)
+        up = m.calib_session_read(ps, 17)["preset_update"]
+        check("existing preset: 'Fully' counts as 1.0.0 and stays after one repeated test; a calibration for another nozzle is pointed out", up["version"] == "1.0.1"
+              and "Fully Calibrated (0.4 mm HF nozzle, 2026-12-01)" in note() and "0.4 mm high flow nozzle" in warn and "copy" in warn, (up, warn, note()))
     finally:
         (m.CALIB_DIR, m.PRESET_DIR, m.PRESET_VERSIONS_DIR, m.calibration_build, m.validate_ini, m.find_prusaslicer_console, m.slicer_open, m.calib_control,
          m.CALIB_KIND) = keep[:9]
@@ -2401,6 +2499,1444 @@ def offline_v273_update():
             os.environ.pop("APPDATA", None)
         else:
             os.environ["APPDATA"] = keep[9]
+
+
+def offline_v275():
+    """v2.7.5: print inspection with a simulated model: picture parts, alarm rule, end, start conditions."""
+    import json, tempfile
+    d = m.Path(tempfile.mkdtemp())
+    keep = (m.USER_INI_FILE, m.INSPECT_MODEL, m.WATCH_DIR)
+    try:
+        m.USER_INI_FILE, m.INSPECT_MODEL, m.WATCH_DIR = d / "slicemate.ini", d / "none.onnx", d / "watch"
+        p = m.inspect_parts(1920, 1080)
+        seen = lambda x, y: any(a + 40 <= x <= c - 40 and b + 40 <= y <= e - 40 for a, b, c, e in p)
+        check("inspection: the parts are square, inside the picture, overlap and cover it, a small picture is one part",
+              all(c - a == e - b == 640 and a >= 0 and b >= 0 and c <= 1920 and e <= 1080 for a, b, c, e in p) and 20 <= len(p) == len(set(p)) <= 24
+              and all(seen(x, y) for x in range(40, 1881, 20) for y in range(40, 1041, 20)) and m.inspect_parts(640, 480) == [(0, 0, 640, 480)], p)
+
+        def run(name, scores, states=None, step=10, load=None, chunk=1):
+            """Judge pictures with the given scores; one picture (chunk) appears per round."""
+            f = d / name
+            f.mkdir()
+            clock, shown, marked, n = [1000.0], [], [], [0]
+            (f / "state.json").write_text(json.dumps({"running": True, "heartbeat": time.time() + 999}))
+
+            def sleep(x):
+                clock[0] += step
+                with open(f / "frames.jsonl", "a") as out:
+                    for _ in range(chunk):
+                        if n[0] < len(scores):
+                            out.write(json.dumps({"frame": f"{n[0]}", "time": "x", "z_mm": n[0] / 5, "state": states[n[0]] if states else "PRINTING"}) + "\n")
+                            n[0] += 1
+                        else:
+                            (f / "state.json").write_text(json.dumps({"running": False}))
+
+            def score(path):
+                v = scores[int(path.name)]
+                if v is None:
+                    raise OSError("damaged")
+                return v, [1, 2, 3, 4]
+            st = m.inspect_loop(f, load or (lambda: (score, "test card")), lambda a, b, p: shown.append((a, b, p.name)) or {"windows": True, "phone": "off"}, lambda a, b, c: marked.append((a.name, b.name, c)), lambda: clock[0], sleep)
+            return st, shown, marked, f
+        ok, no, _, f = run("good", [0.1, 0.5, 0.1, 0.1, 0.4, 0.1, 0.1, 0.1])
+        bad, told, marked, f2 = run("bad", [0.1, 0.4, None, 0.1, 0.5, 0.6, 0.6, 0.6])
+        check("inspection: single bad pictures are no alarm, 3 of 5 are; one notification with the marked picture, damaged pictures are skipped",
+              not ok["alarms"] and not no and ok["pictures"] == 8 and ok["highest"] == 0.5 and ok["ended"] == "watcher ended" and not ok["running"]
+              and len(bad["alarms"]) == len(told) == 1 and marked == [("5", "alarm_01.jpg", [1, 2, 3, 4])] and bad["alarms"][0]["z_mm"] == 1.0 and bad["skipped"] == 1
+              and bad["alarms"][0]["told"]["windows"] is True and bad["alarms"][0]["level"] == 0.4 and bad["alarms"][0]["frame"] == "5" and told[0][2] == "alarm_01.jpg" and "Nothing was stopped" in told[0][1] and len((f2 / "inspect.jsonl").read_text().splitlines()) == 7
+              and json.loads((f2 / "inspect.json").read_text())["alarms"] == bad["alarms"], (ok, bad, told, marked))
+        long, told, _, _ = run("long", [0.6] * 100)
+        warm, _, _, _ = run("states", [0.6] * 10, ["PRINTING", "PRINTING"] + ["PAUSED"] * 6 + ["PRINTING"] * 2)
+        slow, _, _, _ = run("slow", [0.1] * 60, chunk=20)
+        check("inspection: the alarm repeats only every 10 minutes, pictures outside printing do not count, a backlog is skipped",
+              len(long["alarms"]) == 2 and not warm["alarms"] and warm["pictures"] == 4 and slow["pictures"] == 15 and slow["skipped"] == 45, (long["alarms"], warm, slow))
+
+        def broken():
+            raise RuntimeError("no driver")
+        err, _, _, f3 = run("err", [], load=broken)
+        a = m.inspect_start(f3, 0)
+        m.USER_INI_FILE.write_text("[inspect]\nuse = OFF\nlimit = 0,3\n")
+        b = m.inspect_start(f3, 0)
+        lim = run("lim", [0.25] * 6)[0]
+        (f3 / "inspect.json").write_text(json.dumps({"running": True, "heartbeat": time.time() - 999, "pictures": 3}))
+        dead = m.inspect_state(f3)
+        check("inspection: a model error is reported, no model or 'off' = not started, own limit, a dead inspection is recognised",
+              "no driver" in err["ended"] and not err["running"] and "no model" in a and "switched off" in b and lim["limit"] == 0.3 and not lim["alarms"]
+              and dead["running"] is False and "without a word" in dead["ended"] and "heartbeat" not in dead and m.inspect_state(d / "nothing") is None, (err, a, b, lim, dead))
+    finally:
+        m.USER_INI_FILE, m.INSPECT_MODEL, m.WATCH_DIR = keep
+
+
+def offline_v2811():
+    """v2.8.11: checks before a calibration, outdated previews, visible faces, purpose, tips, small tool set."""
+    import asyncio, json, tempfile
+    from pathlib import Path
+    keep = (m.USER_INI_FILE, m.DATA_DIR, m.open_project, dict(m.PREVIEWS))
+    with tempfile.TemporaryDirectory() as t:
+        t = Path(t)
+        m.USER_INI_FILE, m.DATA_DIR = t / "slicemate.ini", t
+        try:
+            a = m.calib_before("temperature", [])
+            b = m.calib_before("first_layer", [])
+            d = t / "run"
+            d.mkdir()
+            (d / "inspect.json").write_text(json.dumps({"warp": {"alarms": [{"corner": "front left", "lift_mm": 0.4}]}}))
+            c = m.calib_before("max_flow", [(d, {"print": {"state": "STOPPED"}})])
+            check("before a calibration: dry and clean first, more for tests on the bed, the last print is named", len(a) == 2 and len(b) == 4 and "front left" in c[0]["found"], (a, b, c))
+
+            class Fake(m.Slicer):
+                def __init__(self):
+                    self.v = {"perimeters": "2", "fill_density": "20%"}
+
+                def plan_batch(self, settings):
+                    return list(settings), []
+
+                def get(self, key, tab=None):
+                    return {"key": key, "value": self.v[key]}
+
+                def set(self, key, value, tab=None, dry_run=False):
+                    r = {"key": key, "before": self.v[key], "requested": value}
+                    if dry_run:
+                        return {**r, "dry_run": True}
+                    self.v[key] = value
+                    return {**r, "ok": True}
+            s, want = Fake(), {"perimeters": "4", "fill_density": "30%"}
+            s.apply_batch(want, dry_run=True)
+            s.v["fill_density"] = "15%"
+            r = s.apply_batch(want)
+            check("preview: refused when a value has changed since, nothing written", r["ok"] is False and r["outdated_preview"] == {"fill_density": {"previewed": "20%", "now": "15%"}} and s.v["perimeters"] == "2", r)
+            s.apply_batch(want, dry_run=True)
+            check("preview: a fresh one is applied, without a preview it works as before", s.apply_batch(want)["ok"] and s.v["perimeters"] == "4" and s.apply_batch({"perimeters": "3"})["ok"])
+
+            seen, jobs = m.visible_paint(["front", "Top"])
+            check("visible faces: seam away from them and to the back, no support on them", seen == ["front", "up"] and [(j["kind"], j["mode"], j["region"]["facing"]) for j in jobs]
+                  == [("seam", "block", "front"), ("seam", "enforce", "back"), ("supports", "block", "front"), ("supports", "block", "up")], jobs)
+            try:
+                m.visible_paint(["inside"])
+                bad = False
+            except ValueError:
+                bad = True
+            m.project_wishes(t / "A.3mf", purpose="strong", level=None)
+            m.project_wishes(t / "A.3mf", visible=["front"])
+            w = m.project_wishes(t / "a.3MF")
+            check("project: purpose and visible faces are remembered, a wrong face is refused", bad and w["purpose"] == "strong" and w["visible"] == ["front"] and "level" not in w and m.project_wishes(None) == {}, w)
+            m.open_project = lambda: None
+            r = m.profile_recommend(read_live=False)
+            check("purpose: without one and without a remembered one it asks", r["ok"] is False and "strong" in r["known"], r)
+
+            f = t / "filament"
+            f.mkdir()
+
+            def tip(kind, temp, fan, notes="Print temp: 220-280\\u00b0C\\nFan speed: 20-60%"):
+                (f / "X.ini").write_text(f'filament_type = {kind}\ntemperature = {temp}\nmin_fan_speed = {fan}\nfilament_notes = "{notes}"\n'.replace("\\u00b0", "\u00b0"), encoding="utf-8")
+                return {c["key"]: c["suggested"] for c in m.strength_tip("0.20mm STRONG", "X", t)["changes"]}
+            got = tip("PETG", 230, 40), tip("PETG", 260, 20), tip("PCTG", 250, 50), tip("FLEX", 230, 80), tip("PETG", 230, 40, "none")
+            check("tips: PETG to 245 and not hotter, PCTG hot, flex a little hotter, no range = no temperature", got == ({"temperature": 245, "min_fan_speed": 30}, {"temperature": 245}, {"temperature": 270, "min_fan_speed": 30}, {"temperature": 240}, {"min_fan_speed": 30}), got)
+
+            for n in ("Carbonfil PETG", "Maker PETG-CF", "Maker PLA-HR", "Glass PCTG"):
+                (f / f"{n}.ini").write_text(f'filament_type = {"PETG" if "PETG" in n else "PCTG" if "PCTG" in n else "FLEX"}\ntemperature = 255\nmin_fan_speed = 50\nfilament_notes = "Print temp: 220-280"\n')
+            check("tips: nothing for filled filament, the tests do not cover it", not any(m.strength_tip("0.20mm STRONG", n, t)["changes"] for n in ("Carbonfil PETG", "Maker PETG-CF", "Maker PLA-HR", "Glass PCTG")))
+            full = asyncio.run(m.build_server().list_tools())
+            m.USER_INI_FILE.write_text("[tools]\nset = small\n")
+            small = asyncio.run(m.build_server().list_tools())
+            size = lambda x: sum(len(q.description or "") for q in x)
+            check("tools: shorter descriptions, small set with every name known", len(full) == 95 and size(full) < 36000 and {q.name for q in small} == set(m.TOOLS_SMALL) and size(small) < 11000, (len(full), size(full), len(small), size(small), set(m.TOOLS_SMALL) - {q.name for q in full}))
+        finally:
+            m.USER_INI_FILE, m.DATA_DIR, m.open_project = keep[:3]
+            m.PREVIEWS.clear()
+
+
+
+def offline_v289():
+    """v2.8.9: warping alarm."""
+    import json, tempfile
+    from pathlib import Path
+    keep = (m.USER_INI_FILE, m.CAMERA_FILE)
+    with tempfile.TemporaryDirectory() as t:
+        t = Path(t)
+        m.USER_INI_FILE, m.CAMERA_FILE = t / "slicemate.ini", t / "camera_model.json"
+        try:
+            d = t / "run"
+            d.mkdir()
+            (d / "frames.jsonl").write_text("".join(json.dumps({"frame": f"f{i}.jpg", "time": "10:00:00", "state": "PRINTING", "z_mm": 1.0, "progress_pct": 5}) + "\n" for i in range(4)))
+            (d / "state.json").write_text('{"running": false, "print": {"state": "STOPPED"}}')
+
+            class Fake:
+                state = "on"
+
+                def __init__(self, folder):
+                    pass
+
+                def feed(self, path, z):
+                    return {"z_mm": z, "lift_mm": 0.5, "corner": "front left", **({"alarm": True, "box": [1, 2, 3, 4]} if path.name == "f2.jpg" else {})}
+
+            class Broken(Fake):
+                def feed(self, path, z):
+                    raise RuntimeError("x")
+            told, off = [], type("Off", (), {"state": "x", "__init__": lambda s, *a: None, "feed": lambda *a: None})
+            run = lambda w: m.inspect_loop(d, load=lambda: (lambda p: (0.0, None), "test"), notify=lambda *a: told.append(a[0]) or "ok", mark=lambda *a: None, check=off, shape=off, warp=w)
+            st = run(Fake)
+            check("warping: on by default, one message, the page tells it", told == ["SliceMate: a corner is lifting"] and st["warp"]["alarms"][0]["told"] == "ok"
+                  and any("front left corner is lifting" in e["text"] for e in m.print_events(d, {"started": "2026-01-01 09:00:00"}, st, [])), (told, st))
+            (d / "inspect.json").unlink()
+            m.USER_INI_FILE.write_text("[warp]\nuse = silent\n")
+            st = run(Fake)
+            check("warping: silent = only written down", len(told) == 1 and "told" not in st["warp"]["alarms"][0])
+            st = run(Broken)
+            check("warping: an error never stops the detector", st["pictures"] == 4 and "off" in st["warp"]["state"], st)
+            check("warping: no measured camera = nothing", m.WarpCheck(d).state.startswith("needs"))
+            try:
+                import numpy as np
+                from PIL import Image, ImageDraw
+            except ImportError:
+                print("       (numpy or Pillow missing: picture test left out)")
+                return
+            m.CAMERA_FILE.write_text(json.dumps({"size": [1920, 1080], "made": "test", "projection": [0.77257777, -0.44429765, -0.47920195, 1.04916884, -0.30341174, -0.35629281, -0.76756115, 1.01046197, 0.22896682, 0.16514162, -0.50149674, -0.35075105, 0.19818325, 1.15875636, 0.63953069]}))
+            g = "".join(f";LAYER_CHANGE\n;Z:{z:.1f}\n;TYPE:External perimeter\nG1 X75 Y60 Z{z:.1f} F3000\nG1 X175 E1\nG1 Y160 E1\nG1 X75 E1\nG1 Y60 E1\n" for z in np.arange(1, 16) * 0.2)
+            (t / "a.gcode").write_text(g)
+            facts, data = m.paths_of(m.print_lines(t / "a.gcode"), {})
+            head = json.dumps(facts).encode()
+            (d / "paths.bin").write_bytes(len(head).to_bytes(4, "little") + head + data)
+
+            def play(lift, start=0):
+                """90 pictures of a plate 100 x 100 mm whose front left corner lifts from picture 40 on."""
+                w, out, rows = m.WarpCheck(d), [], []
+                for i in range(90):
+                    z = round(0.2 + i // 6 * 0.2, 1)
+                    im = Image.new("RGB", (1920, 1080), (30, 175, 200))
+                    up = lambda x, y: lift * max(0, i - 40) / 50 * max(0.0, 1 - np.hypot(x - 75, y - 60) / 40) ** 1.5
+                    line = [(x, 60) for x in range(75, 176, 2)] + [(175, y) for y in range(60, 161, 2)] + [(x, 160) for x in range(175, 74, -2)] + [(75, y) for y in range(160, 59, -2)]
+                    dr = ImageDraw.Draw(im)
+                    for h in np.arange(0, z + 0.01, 0.1):
+                        dr.polygon([tuple(v) for v in w.part.project(np.array([[x, y, up(x, y) + h - z] for x, y in line])).tolist()], fill=(200, 200, 200))
+                    im.save(d / f"p{i}.png")
+                    rows.append({"frame": f"p{i}.png", "state": "PRINTING", "z_mm": z, "progress_pct": 5})
+                    (d / "frames.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+                    x = w.feed(d / f"p{i}.png", z) if i >= start else None
+                    if x:
+                        out.append((i, x))
+                return w, out
+            w, out = play(0)
+            check("warping: a flat part gives nothing", w.state == "on" and len(w.edges) == 2 and out and max(x["lift_mm"] for _, x in out) < 0.15, (w.state, out[-2:]))
+            w, out = play(1.5)
+            hit = [(i, x["corner"]) for i, x in out if x.get("alarm")]
+            check("warping: a lifting corner is found and named", hit and hit[0][1] == "front left" and 55 < hit[0][0] < 80, out[-3:])
+            w, out = play(1.5, start=60)
+            check("warping: found too when the inspection starts later", any(x.get("alarm") for _, x in out), (w.state, out[-3:]))
+        finally:
+            m.USER_INI_FILE, m.CAMERA_FILE = keep
+
+
+
+def offline_v288():
+    """v2.8.8: fine detail, place in the file, PrusaSlicer's own file, page opens itself."""
+    import json, tempfile
+    from pathlib import Path
+    keep = (m.USER_INI_FILE, m.CAMERA_FILE, m.page_ask, tempfile.tempdir)
+    with tempfile.TemporaryDirectory() as t:
+        t = Path(t)
+        m.USER_INI_FILE, m.CAMERA_FILE = t / "slicemate.ini", t / "camera_model.json"
+        try:
+            check("place in the file: newest value of a packet", m.file_place("<14>1 - x tm=2000000,v=4 sdpos v=100i 5000\nsdpos v=250i 105000\n") == [2.105, 250] and m.file_place("tm=1,v=4 cpu_usage v=3i 1") is None)
+            g = "; caf\u00e9\nG1 F6000\n;LAYER_CHANGE\n;Z:0.2\n;TYPE:External perimeter\n;WIDTH:0.5\n;HEIGHT:0.2\nG1 X0 Y0 Z0.2\nG1 X10 E1\nG1 X20 E1\nG1 Y10 E1\n"
+            (t / "a.gcode").write_bytes(g.encode())
+            at = []
+            facts, data = m.paths_of(m.print_lines(t / "a.gcode"), {}, places=at)
+            raw = g.encode()
+            check("place in the file: every line of the model knows its own", facts["lines"] == 2 and [raw[a:a + 7] for a in at] == [b"G1 X20 ", b"G1 Y10 "] and len(data) == 32, (facts["lines"], at))
+            tmp = t / "tmp"
+            tmp.mkdir()
+            tempfile.tempdir = str(tmp)
+            (tmp / ".123_0.gcode").write_bytes(raw)
+            (tmp / "other.gcode").write_bytes(raw)
+            check("PrusaSlicer's own file: found by its size", m.print_file_here("nobody_has_this_name.gcode", len(raw)) == tmp / ".123_0.gcode" and m.print_file_here("nobody_has_this_name.gcode", len(raw) + 1) is None)
+            shown = []
+            m.page_ask = lambda *a, **k: {"viewers": 0}
+            m.page_show("http://127.0.0.1:1/", show=shown.append, sleep=lambda s: None)
+            m.page_show("switched off in slicemate.ini", show=shown.append, sleep=lambda s: None)
+            m.page_ask = lambda *a, **k: {"viewers": 1}
+            m.page_show("http://127.0.0.1:2/", show=shown.append, sleep=lambda s: None)
+            m.USER_INI_FILE.write_text("[page]\nopen = off\n")
+            m.page_ask = lambda *a, **k: None
+            m.page_show("http://127.0.0.1:3/", show=shown.append, sleep=lambda s: None)
+            check("live page: opened once, not when it is seen already or switched off", shown == ["http://127.0.0.1:1/"], shown)
+
+            d = t / "run"
+            d.mkdir()
+            (d / "frames.jsonl").write_text("".join(json.dumps({"frame": f"f{i}.jpg", "time": "10:00:00", "state": "PRINTING", "z_mm": 1.0, "progress_pct": 5}) + "\n" for i in range(5)))
+            (d / "state.json").write_text('{"running": false, "print": {"state": "STOPPED"}}')
+
+            def run(value, corners):
+                told, width = [], m.picture_width
+                m.picture_width = lambda p: 1920
+
+                def look(self, *a):
+                    if corners is None:
+                        raise RuntimeError("x")
+                    return corners
+                none = type("N", (), {"state": "x", "__init__": lambda s, *a: None, "feed": lambda *a: None})
+                for f in ("inspect.json", "inspect.jsonl"):
+                    (d / f).unlink(missing_ok=True)
+                try:
+                    st = m.inspect_loop(d, load=lambda: (lambda p: (value, [1, 2, 3, 4]), "test"), notify=lambda *a: told.append(a[0]) or "ok", mark=lambda *a: None,
+                                        check=none, shape=none, fine=type("F", (), {"__init__": lambda s, *a: None, "share": look}))
+                finally:
+                    m.picture_width = width
+                return st, len(told), json.loads((d / "inspect.jsonl").read_text().splitlines()[0])
+            st, n, row = run(0.5, 40)
+            check("lettering: no alarm, the full score is kept in the log", n == 0 and st["highest"] == 0.2 and row["raw"] == 0.5 and row["fine_pct"] == 40, (st, row))
+            check("lettering: a clear tangle still gives an alarm", run(0.75, 40)[1] == 1)
+            check("elsewhere: the limit is unchanged", run(0.4, 10)[1] == 1)
+            st, n, row = run(0.4, None)
+            check("lettering: an error there never stops the detector", n == 1 and st["pictures"] == 5 and "off" in st["fine"], st)
+            try:
+                import numpy as np
+            except ImportError:
+                print("       (numpy missing: corner test left out)")
+                return
+            m.CAMERA_FILE.write_text(json.dumps({"size": [1920, 1080], "made": "test", "projection": [0.77257777, -0.44429765, -0.47920195, 1.04916884, -0.30341174, -0.35629281, -0.76756115, 1.01046197, 0.22896682, 0.16514162, -0.50149674, -0.35075105, 0.19818325, 1.15875636, 0.63953069]}))
+            rows = [f"G1 X{x} Y100 F6000\nG1 X{x} Y120 E1\n" for x in range(100, 121)]  # plain lines
+            rows += ["".join(f"G1 X{140 + i} Y{100 + j} F6000\nG1 X{140.6 + i} Y{100 + j} E1\nG1 X{140.6 + i} Y{100.6 + j} E1\nG1 X{140 + i} Y{100.6 + j} E1\n" for i in range(12)) for j in range(12)]
+            (t / "b.gcode").write_text(";LAYER_CHANGE\n;Z:0.2\n;TYPE:External perimeter\nG1 Z0.2\n" + "".join(rows))
+            facts, data = m.paths_of(m.print_lines(t / "b.gcode"), {})
+            head = json.dumps(facts).encode()
+            (d / "paths.bin").write_bytes(len(head).to_bytes(4, "little") + head + data + b"\0" * 4 * facts["lines"])
+            f = m.FineDetail(d)
+
+            def box(x0, y0, x1, y1):
+                q = f.part.project(np.array([[x, y, 0.0] for x in (x0, x1) for y in (y0, y1)]))
+                return [*q.min(0).tolist(), *q.max(0).tolist()]
+            a, b = f.share(box(102, 102, 118, 118), 0.2, 1920), f.share(box(130, 96, 162, 122), 0.2, 1920)
+            check("fine detail: many sharp corners of short lines, not plain lines", a == 0 and b > 12, (a, b))
+        finally:
+            m.USER_INI_FILE, m.CAMERA_FILE, m.page_ask, tempfile.tempdir = keep
+
+
+
+def offline_v287():
+    """v2.8.7: expected and seen. The picture test needs numpy and Pillow (as the inspection has them)."""
+    import json, tempfile
+    from pathlib import Path
+    keep = (m.USER_INI_FILE, m.CAMERA_FILE)
+    with tempfile.TemporaryDirectory() as t:
+        t = Path(t)
+        m.USER_INI_FILE, m.CAMERA_FILE = t / "slicemate.ini", t / "camera_model.json"
+        try:
+            check("part check: silent is the default, no camera = nothing", m.user_setting("expect", "use") == "silent" and m.camera_model() is None)
+            m.CAMERA_FILE.write_text('{"size": [1920, 1080], "projection": [1, 2]}')
+            check("part check: a damaged camera file is not used", m.camera_model() is None)
+            d = t / "run"
+            d.mkdir()
+            (d / "frames.jsonl").write_text("".join(json.dumps({"frame": f"f{i}.jpg", "time": "10:00:00", "state": "PRINTING", "z_mm": 1.0, "progress_pct": 5}) + "\n" for i in range(4)))
+            (d / "state.json").write_text('{"running": false, "print": {"state": "STOPPED"}}')
+
+            class Fake:
+                state = "on"
+
+                def __init__(self, folder):
+                    pass
+
+                def feed(self, path, z):
+                    return {"z_mm": z, "new_mm2": 300, "at_mm": [1, 2], "part": 0.5, **({"alarm": True} if path.name == "f2.jpg" else {})}
+
+            class Broken(Fake):
+                def feed(self, path, z):
+                    raise RuntimeError("x")
+            told, off = [], type("Off", (), {"state": "empty", "feed": lambda *a: None})
+            run = lambda s: m.inspect_loop(d, load=lambda: (lambda p: (0.0, None), "test"), notify=lambda *a: told.append(a[0]) or "ok", mark=lambda *a: None, check=off, shape=s)
+            st = run(Fake)
+            check("part check: silent = written down, no message", not told and st["shape"]["alarm"]["new_mm2"] == 300 and "told" not in st["shape"]["alarm"] and len((d / "shape.jsonl").read_text().splitlines()) == 4, (told, st))
+            m.USER_INI_FILE.write_text("[expect]\nuse = on\n")
+            st = run(Fake)
+            check("part check: on = one message", told == ["SliceMate: has the part moved?"] and st["shape"]["alarm"]["told"] == "ok", (told, st))
+            st = run(Broken)
+            check("part check: an error never stops the detector", st["pictures"] == 4 and "off" in st["shape"]["state"], st)
+            try:
+                import numpy as np
+                from PIL import Image, ImageDraw
+            except ImportError:
+                print("       (numpy or Pillow missing: picture test left out)")
+                return
+            # a camera 300 mm above the front left corner, looking at the bed; a block 40 x 40 x 10 mm is printed
+            eye, mid = np.array([-60.0, -60.0, 260.0]), np.array([125.0, 105.0, 0.0])
+            f = (mid - eye) / np.linalg.norm(mid - eye)
+            r = np.cross(f, [0, 0, 1.0])
+            r /= np.linalg.norm(r)
+            rot = np.array([r, np.cross(f, r), f])
+            k = np.array([[1.3, 0, 0.96], [0, 1.3, 0.54], [0, 0, 1]])
+            p = k @ np.c_[rot * 100, -rot @ eye]
+            p = p / p[2, 3]
+            m.CAMERA_FILE.write_text(json.dumps({"size": [1920, 1080], "made": "test", "projection": [*p.ravel()[:11].tolist(), 0, 0, 0.96, 0.54]}))
+            g = ["M83\n"]
+            for n in range(1, 51):
+                g.append(f";LAYER_CHANGE\n;Z:{n * 0.2:g}\n;HEIGHT:0.2\nG1 Z{n * 0.2:g} F6000\n;TYPE:Solid infill\n;WIDTH:0.6\n")
+                for i in range(66):
+                    y = 90 + i * 0.6
+                    g.append(f"G1 X{100 if i % 2 else 140} Y{y:g} F9000\nG1 X{140 if i % 2 else 100} E1 F6000\n")
+            facts, body = m.paths_of(iter("".join(g).splitlines(True)), {})
+            head = json.dumps(facts).encode()
+            (d / "paths.bin").write_bytes(len(head).to_bytes(4, "little") + head + body)
+
+            def play(gone):
+                s, out = m.ShapeCheck(d), []
+                for i in range(84):
+                    z = round(0.2 + i * 0.1, 1)
+                    im = Image.new("RGB", (960, 540), (40, 40, 42))
+                    dr = ImageDraw.Draw(im)
+                    q = lambda c, h=0: [tuple(v) for v in (s.project(np.array([[x, y, h - z] for x, y in c], float)) / 2).tolist()]
+                    dr.polygon(q(((2, 2), (248, 2), (248, 208), (2, 208))), fill=(60, 190, 210))
+                    if not (gone and i > 60):
+                        for h in np.arange(0, z + 0.05, 0.5):
+                            dr.polygon(q(((100, 90), (140, 90), (140, 129), (100, 129)), h), fill=(60, 60, 62))
+                    im.save(d / "p.png")
+                    x = s.feed(d / "p.png", z)
+                    if x:
+                        out.append((i, x))
+                return s, out
+            s, out = play(False)
+            check("part check: a good print gives nothing", s.zero is not None and max(map(abs, s.zero)) <= 1 and out and max(x["new_mm2"] for _, x in out) < 30, (s.zero, out[-2:]))
+            s, out = play(True)
+            hit = [i for i, x in out if x.get("alarm")]
+            check("part check: a part that is gone is found within about two minutes", len(hit) == 1 and 60 < hit[0] <= 72 and abs(out[-1][1]["at_mm"][0] - 120) < 25, out[-3:])
+        finally:
+            m.USER_INI_FILE, m.CAMERA_FILE = keep
+
+
+def offline_v286():
+    """v2.8.6: the inspection is kept running, position of the nozzle with every picture."""
+    import json, socket, tempfile
+    keep = (m.USER_INI_FILE, m.INSPECT_MODEL)
+    try:
+        d = m.Path(tempfile.mkdtemp())
+        m.USER_INI_FILE, m.INSPECT_MODEL = d / "slicemate.ini", d / "model.onnx"
+        m.INSPECT_MODEL.write_text("x")
+
+        class Proc:
+            code, killed = None, False
+            poll = lambda self: self.code
+            kill = lambda self: setattr(self, "killed", True)
+
+        def keeper(name, codes):
+            """codes: exit code of every start, None = keeps running"""
+            f, procs, told = d / name, [], []
+            f.mkdir()
+
+            def launch(attempt):
+                p = Proc()
+                p.code = codes[min(attempt, len(codes) - 1)]
+                procs.append((attempt, p))
+                if p.code:
+                    (f / "inspect.log").write_text("warning: x\nerror: no Python\n\n")
+                else:
+                    (f / "inspect.json").write_text(json.dumps({"running": True, "heartbeat": time.time(), "pictures": 1}))
+                return p
+            return m.InspectKeeper(f, launch, lambda a, b: told.append((a, b))), procs, told, f
+        k, procs, told, f = keeper("second", [2, None])
+        out = [k.step(t, True) for t in range(1000, 1060, 5)]
+        check("inspection keeper: a failed start is repeated with the next Python, the reason is kept until it runs, nobody is alarmed",
+              [a for a, _ in procs] == [0, 1] and not told and out[2]["inspect_error"] == "error: no Python" and out[-1] == {"inspect_starts": 2, "inspect_error": None}, (out, procs, told))
+        k, procs, told, f = keeper("never", [2])
+        for t in range(1000, 1200, 5):
+            k.step(t, True)
+        check("inspection keeper: gives up after the last try and tells it once", len(procs) == m.INSPECT_TRIES and len(told) == 1 and "error: no Python" in told[0][1] and k.step(2000, True) == {}, (procs, told))
+        k, procs, told, f = keeper("hang", [None])
+        k.step(1000, True)
+        k.step(1005, True)
+        (f / "inspect.json").write_text(json.dumps({"running": True, "heartbeat": time.time() - 999}))
+        k.step(1030, True)
+        early = len(procs)
+        k.step(1100, True)
+        over = keeper("over", [None])
+        over[0].step(1000, False)
+        check("inspection keeper: one that hangs is ended and started again, not too early; nothing is started after the print",
+              early == 1 and [a for a, _ in procs] == [0, 0] and procs[0][1].killed and not over[1], (early, procs, over[1]))
+        m.USER_INI_FILE.write_text("[inspect]\nuse = off\n")
+        off = keeper("off", [None])
+        check("inspection keeper: switched off = no start", off[0].step(1000, True) == {} and not off[1] and "switched off" in m.inspect_off())
+        m.USER_INI_FILE.unlink()
+        own = m.inspect_pythons()
+        check("inspection: the Python of SliceMate comes first, the one of uv is the reserve", own[-1] == m.INSPECT_PYTHON and (len(own) == 1 or m.Path(own[0]).exists()), own)
+        # started again during the print; never two at the same time
+        f = d / "again"
+        f.mkdir()
+        (f / "state.json").write_text(json.dumps({"running": False}))
+        alarm = [{"time": "x", "picture": "p"}]
+        (f / "inspect.json").write_text(json.dumps({"running": True, "heartbeat": time.time() - 5, "alarms": alarm, "highest": 0.7}))
+        loaded = []
+
+        def load():
+            loaded.append(1)
+            return (lambda p: (0.1, None)), "test card"
+
+        def beat(x):
+            (f / "inspect.json").write_text(json.dumps({"running": True, "heartbeat": time.time() + 1, "alarms": alarm, "highest": 0.7}))
+        m.inspect_loop(f, load, None, None, time.time, beat)
+        two = len(loaded)
+        (f / "inspect.json").write_text(json.dumps({"running": True, "heartbeat": time.time() - 5, "alarms": alarm, "highest": 0.7}))
+        st = m.inspect_loop(f, load, None, None, time.time, lambda x: None)
+        check("inspection: a second one ends by itself; after a restart the alarms of the print are kept", two == 0 and loaded == [1] and st["alarms"] == alarm and st["highest"] == 0.7, (two, loaded, st))
+    finally:
+        m.USER_INI_FILE, m.INSPECT_MODEL = keep
+    # nozzle: printer packet -> picture line and nozzle.jsonl
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    pm, out = m.PrinterMetrics(port), socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    pm.open()
+    none = pm.nozzle()
+    for i in range(12):
+        out.sendto(f"<14>1 - x buddy - - - msg=1,tm=1,v=4 pos_x v={10 + i}.5 5\npos_y v=20.25 6\npos_z v=0.4 7\n".encode(), ("127.0.0.1", port))
+        time.sleep(0.05)
+    here, way = pm.nozzle(), pm.new_way()
+    rest = pm.new_way()
+    pm.here = (time.monotonic() - 5, [1, 2, 3])
+    old = pm.nozzle()
+    pm.close()
+    out.close()
+    check("nozzle position: newest one for the picture, none when it is old, the way is thinned and handed over once",
+          none is None and here == [21.5, 20.25, 0.4] and 1 <= len(way) <= 5 and way[0][1:] == (10.5, 20.25, 0.4) and not rest and old is None, (here, way, rest, old))
+
+    class Way:
+        n = 0
+        open = lambda self: True
+        close = lambda self: None
+        values = lambda self: {}
+        nozzle = lambda self: [1.5, 2.5, 0.2]
+
+        def new_way(self):
+            self.n += 1
+            return [(1000.0 + self.n, 1, 2, 3)]
+    f, clock, puts = m.Path(tempfile.mkdtemp()), [1000.0], []
+
+    class Cam:
+        poll = kill = lambda self: None
+
+    def sleep(x):
+        clock[0] += 1
+        if puts and clock[0] % 10 == 0:
+            puts[-1](b"\xff\xd8x\xff\xd9")
+    steps = []
+
+    class Keep:
+        def step(self, t, active):
+            steps.append(active)
+            if len(steps) == 2:
+                raise RuntimeError("keeper broken")
+            return {"inspect_starts": 1}
+    st = m.watch_loop(f, 10, lambda i, put: puts.append(put) or Cam(), lambda: {"state": "PRINTING" if clock[0] < 1060 else "FINISHED", "job": {"file": "a.gcode"}}, lambda: clock[0], sleep, Way(), Keep())
+    rows, way = m.read_jsonl(f / "frames.jsonl"), m.read_jsonl(f / "nozzle.jsonl")
+    check("watcher: position of the nozzle in every picture line, its way in nozzle.jsonl on the same clock; an error of the keeper does not stop the pictures",
+          rows and all(r["nozzle"] == [1.5, 2.5, 0.2] for r in rows) and way[0] == [1.0, 1, 2, 3] and st["ended"] == "print over (FINISHED)" and True in steps and steps[-1] is False and "keeper broken" in st["inspect_error"], (rows[:2], way[:2], st, steps))
+
+
+def offline_v283():
+    """v2.8.3: print started during the transfer (job says size 0), progress reported during the warm-up."""
+    keep, asked = (m.prusalink_get, m.OUTLINE_PAUSE_S, m.OUTLINE_TRIES), []
+    sizes = [500, 900, 2000, 2000, 2000]
+    job = {"file": {"display_name": "part.gcode", "name": "PART~1.GCO", "path": "/usb", "size": 0, "refs": {"download": "/usb/PART~1.GCO"}}}
+
+    def get(path, timeout=5):
+        asked.append(path)
+        if path == "/api/v1/job":
+            if len(asked) == 1:
+                raise OSError("busy")
+            return job
+        return {"size": sizes.pop(0)}
+    try:
+        m.prusalink_get, m.OUTLINE_PAUSE_S = get, 0
+        got = m.job_file("part.gcode")
+        check("printed file: started during the transfer, size asked from the file until it no longer grows",
+              got == (2000, "/usb/PART~1.GCO") and asked[-1] == "/api/v1/files/usb/PART~1.GCO" and len(sizes) == 1, (got, asked))
+        m.OUTLINE_TRIES = 3
+        try:
+            m.job_file("other.gcode")
+            why = ""
+        except ValueError as e:
+            why = str(e)
+        check("printed file: gives up after the last try", "does not tell" in why, why)
+    finally:
+        m.prusalink_get, m.OUTLINE_PAUSE_S, m.OUTLINE_TRIES = keep
+    p = {"state": "PRINTING", "progress_pct": 10, "nozzle": 170, "nozzle_target": 170, "z_mm": 40}
+    check("start of the print: 10 % during the warm-up is not a start, the same at print temperature is",
+          not m.print_started(p) and m.print_started({**p, "nozzle": 265, "nozzle_target": 265}) and "p.nozzle_target<=170" in m.page_html())
+    hot = {**p, "nozzle": 250, "nozzle_target": 265, "z_mm": 15, "remaining_s": None}
+    check("start of the print: heating to print temperature with a false 10 % is not a start, at the bed it is, with a remaining time too",
+          not m.print_started(hot) and not m.print_started({**hot, "nozzle": 265}) and m.print_started({**hot, "nozzle": 265, "z_mm": 0.2}) and m.print_started({**hot, "nozzle": 265, "remaining_s": 900}))
+
+
+def offline_v282():
+    """v2.8.2: mid-air check, bed check, fixed camera for the model."""
+    import json, tempfile
+    from pathlib import Path
+
+    def layer(n, *lines):
+        z = n * 0.2
+        out = [f";LAYER_CHANGE\n;Z:{z:g}\n;HEIGHT:0.2\nG1 Z{z:g} F6000\n;TYPE:External perimeter\n;WIDTH:0.45\n"]
+        for (x0, y0), *more in lines:
+            out.append(f"G1 X{x0} Y{y0} F9000\n" + "".join(f"G1 X{x} Y{y} E1 F1800\n" for x, y in more))
+        return "".join(out)
+    wall, isle = [(10, 10), (30, 10), (30, 30), (10, 30), (10, 10)], [(50, 50), (55, 50), (55, 55), (50, 50)]
+
+    def judge(g):
+        r = m.MidAirRule()
+        for v in m.gcode_moves(g.splitlines(True)):
+            r.feed(v)
+        return r.result()
+    r = judge("M83\n" + layer(1, wall) + layer(2, wall) + layer(3, wall, isle) + layer(4, wall, isle))
+    check("mid-air: a new island is found once, with its place", r and r["count"] == 1 and r["worst"]["layer"] == 3 and abs(r["worst"]["x_mm"][0] - 49.8) < 0.7 and abs(r["worst"]["y_mm"][1] - 55.2) < 0.7, r)
+    arm = [(30, 20), (45, 20)]
+    ok = judge("M83\n" + layer(1, wall, isle) + layer(2, wall, isle) + layer(3, wall, isle, arm) + layer(4, [(x + 0.2, y) for x, y in wall], isle))
+    check("mid-air: overhangs, bridges from a wall and objects from the bed are fine", ok is None, ok)
+    two = judge("M83\n" + layer(1, wall) + layer(2, wall) + layer(1, isle) + layer(2, isle))
+    check("mid-air: objects printed one after another are fine", two is None, two)
+    sup = layer(2, wall) + ";TYPE:Support material\nG1 X49 Y52 F9000\nG1 X56 Y52 E1 F1800\n"
+    held = judge("M83\n" + layer(1, wall, isle) + sup + layer(3, wall, isle))
+    check("mid-air: a support below counts", held is None, held)
+
+    keep = (m.USER_INI_FILE, m.WATCH_DIR, m.inspect_area)
+    with tempfile.TemporaryDirectory() as t:
+        t = Path(t)
+        m.USER_INI_FILE, m.WATCH_DIR = t / "slicemate.ini", t / "watch"
+        try:
+            v = {"turn": -51, "tilt": 40, "lean": 4.6, "distance": 364, "size": 64}
+            r = m.view_save({**v, "eye": [-92.94, -64.8, 217.9], "focus": 0.878})
+            check("view: fixed camera is saved and read", r["ok"] and r["view"]["eye"] == [-92.9, -64.8, 217.9] and r["view"]["focus"] == 0.878, r)
+            bad = [m.view_save({**v, "eye": e, "focus": f})["ok"] for e, f in (([1, 2], 1), ([1, 2, "x"], 1), ([1, 2, 3], None), ([1, 2, 3], 99))]
+            check("view: wrong camera places are refused", not any(bad) and m.view_eye()["eye"] == [-92.9, -64.8, 217.9], bad)
+            check("view: back to a fixed angle", m.view_save({**v, "eye": None})["ok"] and m.view_eye()["eye"] is None)
+
+            d = m.WATCH_DIR / "20270101_100000"
+            d.mkdir(parents=True)
+            rows = [{"frame": f"frame_{i:05d}.jpg", "time": "10:00:00", "state": "PRINTING", "z_mm": 10.0 if i < 10 else 0.2, "progress_pct": 0 if i < 12 else 1} for i in range(14)]
+            (d / "frames.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+            for r in rows:
+                (d / r["frame"]).write_bytes(b"x")
+            check("bed check: quiet warm-up pictures are kept, at most BED_KEEP", m.bed_learn(d) == 2 and [len(v) for v in m.bed_files().values()] == [2] and list(m.bed_files()) == [10.0], m.bed_files())
+
+            class Fake:
+                state = "empty"
+
+                def feed(self, path, z):
+                    self.state = "something is there"
+                    return [1, 2, 3, 4] if path.name == "frame_00010.jpg" else None
+            told = []
+            (d / "state.json").write_text(json.dumps({"running": False, "print": {"state": "FINISHED"}}))
+            st = m.inspect_loop(d, load=lambda: (lambda p: (0.0, None), "test"), notify=lambda *a: told.append(a[0]) or "ok", mark=lambda *a: None, check=Fake)
+            check("bed check: one message, nothing learned from a doubtful start", told == ["SliceMate: is the bed empty?"] and "bed_learned" not in st and st["bed"]["told"] == "ok", (told, st))
+            class Broken(Fake):
+                def feed(self, path, z):
+                    raise RuntimeError("x")
+            seen = []
+            st = m.inspect_loop(d, load=lambda: (lambda p: seen.append(p.name) or (0.0, None), "test"), notify=lambda *a: "ok", mark=lambda *a: None, check=Broken)
+            no = m.inspect_loop(d, load=lambda: (lambda p: seen.append(p.name) or (0.0, None), "test"), notify=lambda *a: "ok", mark=lambda *a: None, check=lambda: 1 / 0)
+            check("bed check: an error never stops the detector", len(seen) == 10 and st["ended"] == no["ended"] == "watcher ended" and "off" in no["bed"]["state"], (seen, st, no))
+        finally:
+            m.USER_INI_FILE, m.WATCH_DIR, m.inspect_area = keep
+
+
+def offline_v281():
+    """v2.8.1: real nozzle position, from the printer's packet to the live page."""
+    import json, socket, threading, time, urllib.request
+    pack = ("<14>1 - 00:00:00:00:00:00 buddy - - - msg=3325,tm=469710055,v=4 pos_y v=-18.998495 -295\npos_z v=0.200000 -285\npos_x v=10.000763 11719\npos_y v=-18.998495 11726\npos_z v=0.200000 11730\n"
+            "stp_stall v=0i 44702\npos_x v=12.5 23720\npos_y v=-18.5 23727\npos_z v=0.2 23732\npos_x v=13 34000\nchamber_temp v=41.5 34010\ncpu_usage v=86i 34020\n")
+    want = [[469.7218, 10.001, -18.998, 0.2], [469.7338, 12.5, -18.5, 0.2]]
+    got = m.nozzle_points(pack)
+    check("nozzle position: read from the printer's packet, only whole points", got == want and m.nozzle_points("chamber_temp v=41.5 34010") == [], got)
+    srv = m.page_server(0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    free = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    free.bind(("127.0.0.1", 0))
+    port = free.getsockname()[1]
+    free.close()
+    pm = m.PrinterMetrics(port, srv.server_address[1])
+    try:
+        check("nozzle position: listening", pm.open() and srv.feed.sock is not None)
+        with urllib.request.urlopen(f"http://127.0.0.1:{srv.server_address[1]}/nozzle", timeout=10) as r:
+            out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            out.sendto(b'[["x"]]', ("127.0.0.1", srv.server_address[1] + 1))
+            time.sleep(0.2)
+            out.sendto(pack.encode(), ("127.0.0.1", port))
+            line = r.readline().decode()
+            out.close()
+            check("nozzle position: arrives at the page, wrong data is dropped", r.headers["Content-Type"] == "text/event-stream" and line.startswith("data: ") and json.loads(line[6:])["p"] == want, line)
+        v = pm.values()
+        check("nozzle position: the other values still arrive", v.get("chamber") == 41.5 and v.get("cpu") == 86, v)
+    finally:
+        pm.close()
+        srv.feed.close()
+        srv.shutdown()
+        srv.server_close()
+
+
+def offline_v2724():
+    """v2.7.24: status line in the notes of a preset that SliceMate did not make: only that line changes."""
+    import tempfile
+    d = m.Path(tempfile.mkdtemp())
+    (d / "filament").mkdir()
+    f = d / "filament" / "Mine.ini"
+    text = ('filament_notes = "Mine v1.0\\nCalibration: DataSheet Calibrated\\n\\nTDS \\"x\\" 100\u00b0C"\r\nfilament_type = PLA\r\ntemperature = 215\r\n'
+            'filament_max_volumetric_speed = 20\r\nextrusion_multiplier = 1\r\nstart_filament_gcode = "M572 S0.02"\r\n')
+    put = lambda t: f.write_bytes(t.encode("utf-8"))
+    get = lambda: f.read_bytes().decode("utf-8")
+    done = lambda **v: {"status": "done", "values": v}
+    s = {"filament": "mine", "nozzle_mm": 0.6, "high_flow": True, "level": "standard", "results": {}, "tests": {}}
+    keep = (m.PRESET_VERSIONS_DIR, m.slicer_open)
+    is_open = [False]
+    try:
+        m.PRESET_VERSIONS_DIR, m.slicer_open = d / "versions", lambda: is_open[0]
+        put(text)
+        none = m.calib_status_mark(s, d)
+        s["results"]["temperature"] = done(temperature=215.0)
+        is_open[0] = True
+        wait = m.calib_status_mark(s, d)
+        same = get() == text
+        is_open[0] = False
+        a = m.calib_status_mark(s, d)
+        part = get()
+        old = "Calibration: DataSheet Calibrated"
+        check("status: nothing before the first test, waits for an open PrusaSlicer, then only the line changes and the old file is kept", none is None and same
+              and wait["close_prusaslicer"] and wait["status"] == "DataSheet" and a["ok"] and a["status"] == "Partly" and part == text.replace(old, a["line"])
+              and a["line"].startswith("Calibration: Partly Calibrated (0.6 mm HF nozzle, 20") and m.Path(a["before_kept"]).read_bytes().decode("utf-8") == text
+              and m.calib_status_mark(s, d) is None, (none, wait, a, part))
+        s["results"].update(max_flow=done(filament_max_volumetric_speed=24.0), pressure_advance=done(pressure_advance=0.02), flow=done(extrusion_multiplier=1.0))
+        b = m.calib_status_mark(s, d)
+        kept = get() == part
+        put(part.replace("speed = 20", "speed = 24"))
+        c = m.calib_status_mark(s, d)
+        full = get()
+        check("status: Fully only when the saved preset has the results", b["status"] == "Partly" and b["not_in_preset"] == ["filament_max_volumetric_speed"] and kept
+              and c["ok"] and c["status"] == "Fully" and "Fully Calibrated (0.6 mm HF nozzle, " in full and full.count("Calibration: ") == 1, (b, c, full))
+        one = {**s, "level": "temperature", "results": {"temperature": done(temperature=220.0)}}
+        put(text.replace(old, ""))
+        bare = m.calib_status_mark(s, d)
+        put(full)
+        check("status: a single repeated test does not set Fully back; a preset without the line stays untouched", m.calib_status_mark(one, d) is None and get() == full
+              and bare is None and m.calib_status_of(one)[0] == "Partly" and m.calib_status_mark({**s, "filament": "nothing"}, d) is None, bare)
+        check("status: a new line goes below the first line, an old one is replaced", m.calib_status_text("A\nB", "DataSheet") == "A\nCalibration: DataSheet Calibrated\nB"
+              and m.calib_status_text("A\nCalibration: Partly Calibrated (x, y)\nB", "Fully", "z") == "A\nCalibration: Fully Calibrated (z)\nB"
+              and m.calib_status_text("", "DataSheet") == "Calibration: DataSheet Calibrated" and m.calib_status_get("Calibrated on 2026") is None)
+    finally:
+        m.PRESET_VERSIONS_DIR, m.slicer_open = keep
+
+
+def offline_v2721():
+    """v2.7.21: angles of the model on the live page."""
+    import json, tempfile, threading, urllib.request
+    from pathlib import Path
+    keep = (m.USER_INI_FILE, m.WATCH_DIR)
+    with tempfile.TemporaryDirectory() as t:
+        m.USER_INI_FILE, m.WATCH_DIR = Path(t) / "slicemate.ini", Path(t) / "watch"
+        try:
+            g = [";LAYER_CHANGE\n", ";Z:0.2\n", ";HEIGHT:0.2\n", ";TYPE:External perimeter\n", ";WIDTH:0.6\n", "G1 X10 Y10 Z.2 F18000\n", "G1 F1800\n", "G1 X20 E1\n", "G1 X30 E1 F6000\n", "G1 X40 E1\n", "G1 X40 Y30 E1 F30000\n"]
+            f, b = m.paths_of(iter(g), {})
+            check("nozzle speed: kept per line, straight pieces are only joined at the same speed", [b[i * 16 + 15] for i in range(f["lines"])] == [30, 100, 255], (f["lines"], list(b)))
+            check("view: defaults without slicemate.ini", m.view_angles() == {"turn": -41, "tilt": 29, "lean": 0, "distance": 0, "size": 100}, m.view_angles())
+            m.USER_INI_FILE.write_bytes("\ufeff; my notes\r\n[page]\r\n; port\r\nport = 8767\r\nview_tilt = 12\r\n\r\n[metrics]\r\nport = 8514\r\n".encode("utf-8"))
+            r = m.view_save({"turn": -50, "tilt": 40.5, "lean": 2, "distance": 280, "size": 72})
+            s = m.USER_INI_FILE.read_bytes().decode()
+            check("view: saving keeps comments, order and other sections", r["ok"] and s == "; my notes\r\n[page]\r\n; port\r\nport = 8767\r\nview_tilt = 40.5\r\nview_turn = -50\r\nview_lean = 2\r\n"
+                  "view_distance = 280\r\nview_size = 72\r\n\r\n[metrics]\r\nport = 8514\r\n" and m.user_setting("metrics", "port") == "8514", s)
+            bad = [m.view_save({"turn": -50, "tilt": x, "lean": 2, "distance": 0, "size": 100})["ok"] for x in (91, None, "40\nport = 1", True, float("nan"))]
+            check("view: wrong values are refused, file unchanged", not any(bad) and m.USER_INI_FILE.read_bytes().decode() == s, bad)
+            m.USER_INI_FILE.write_text("[page]\nview_turn = abc\nview_tilt = 500\nview_lean = 1,5\n")
+            check("view: unreadable values fall back, others are limited", m.view_angles() == {"turn": -41, "tilt": 89, "lean": 1.5, "distance": 0, "size": 100}, m.view_angles())
+            srv = m.page_server(0)
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            try:
+                def post(head):
+                    q = urllib.request.Request(f"http://127.0.0.1:{srv.server_address[1]}/view", json.dumps({"turn": 10, "tilt": 20, "lean": 0, "distance": 0, "size": 100}).encode(), head)
+                    try:
+                        with urllib.request.urlopen(q, timeout=10) as f:
+                            return json.loads(f.read())["ok"]
+                    except urllib.error.HTTPError as e:
+                        return e.code
+                check("view: the page saves, a foreign page cannot", post({}) == 403 and post({"X-SliceMate": "1"}) is True and m.view_angles()["turn"] == 10, m.view_angles())
+            finally:
+                srv.shutdown()
+                srv.server_close()
+        finally:
+            m.USER_INI_FILE, m.WATCH_DIR = keep
+
+
+def offline_v2720():
+    """v2.7.20: value alarms."""
+    import json, tempfile
+    from pathlib import Path
+    good = {"state": "PRINTING", "progress_pct": 20, "nozzle": 265.0, "nozzle_target": 265.0, "bed": 105.0, "bed_target": 105.0, "chamber": 42.0, "fan_hotend": 8200, "z_mm": 9}
+
+    def play(steps, start=None):
+        """steps = [(seconds, changed values, errors per look)]; returns [(second, kind, alarm)]"""
+        g, t, err, out = m.ValueGuard(), 0, 0, []
+        for secs, change, bad in steps:
+            for _ in range(int(secs / 5)):
+                err += bad
+                out += [(t, k, a) for k, a, _ in g.feed({**(start or good), **change}, err, t)]
+                t += 5
+        return out
+    calm = play([(3600, {}, 0)])
+    warm = play([(1500, {"nozzle": 130, "nozzle_target": 130, "bed": 60, "progress_pct": 0, "z_mm": 10}, 0), (90, {"nozzle": 200, "progress_pct": 0, "z_mm": 15}, 0), (1200, {}, 0)])
+    end = play([(1200, {}, 0), (600, {"nozzle": 120, "nozzle_target": 0, "bed": 80, "bed_target": 0, "chamber": 30, "fan_hotend": 8000}, 0), (600, {"state": "FINISHED", "nozzle": 40, "nozzle_target": 0, "bed_target": 0, "fan_hotend": 0}, 0)])
+    check("value alarms: silent in a normal print, during warm-up and cooling down", calm == warm == end == [], (calm, warm, end))
+    fan = play([(600, {}, 0), (10, {"fan_hotend": 0}, 0), (60, {}, 0), (60, {"fan_hotend": 0}, 0), (60, {}, 0)])
+    noz = play([(600, {}, 0), (300, {"nozzle": 240}, 0)])
+    bed = play([(900, {}, 0), (300, {"bed": 90}, 0)])
+    room = play([(1200, {}, 0), (600, {"chamber": 33}, 0)])
+    new = play([(600, {}, 0), (120, {"nozzle": 240, "nozzle_target": 230}, 0), (300, {"nozzle": 230, "nozzle_target": 230}, 0)])
+    check("value alarms: fan, nozzle, bed, chamber, each once and only after a while; a short dip and a new target are no alarm; back to normal is noted",
+          [x[1:] for x in fan] == [("fan", True), ("fan", False)] and fan[0][0] >= 690 and [x[1:] for x in noz] == [("nozzle", True)] and [x[1:] for x in bed] == [("bed", True)]
+          and [x[1:] for x in room] == [("chamber", True)] and new == [], (fan, noz, bed, room, new))
+    pause = play([(600, {}, 0), (60, {"state": "PAUSED"}, 0)])
+    help_ = play([(600, {}, 0), (60, {"state": "ATTENTION"}, 0)])
+    link = play([(600, {}, 0), (20, {}, 1), (300, {}, 0), (300, {}, 1)])
+    check("value alarms: pause, printer needs help, printer does not answer; one lost answer is no alarm",
+          [x[1] for x in pause] == ["pause"] and [x[1] for x in help_] == ["state"] and [x[1] for x in link] == ["link"] and link[0][0] > 920, (pause, help_, link))
+    with tempfile.TemporaryDirectory() as td:
+        d, told, clock = Path(td), [], [1000.0]
+
+        def step(s):
+            clock[0] += s
+            (d / "state.json").write_text(json.dumps({"running": True, "heartbeat": min(clock[0], 1400), "print": {**good, "fan_hotend": 0 if clock[0] > 1100 else 8200}}))
+        step(0)
+        st = m.guard_loop(d, notify=lambda *a: told.append(a[1]) or "ok", now=lambda: clock[0], sleep=step)
+        rows = [json.loads(x) for x in (d / "guard.jsonl").read_text().splitlines()]
+        ev = m.print_events(d, {"started": "2027-01-01 00:00:00", "running": True}, None, [])
+        check("value alarms: message sent once, a stopped watcher is told, both appear in the event list", [r["kind"] for r in rows] == ["fan", "watcher"] and len(told) == 2 and "Hotend fan" in told[0]
+              and "Nothing was stopped" in told[0] and st["alarms"] == 2 and not m.guard_state(d)["on"] and [e["kind"] for e in ev[1:]] == ["bad", "bad"], (rows, told, ev))
+
+
+def offline_v2719():
+    """v2.7.19: slider in Firefox."""
+    h = m.page_html()
+    check("live page: the layer slider has a line in Chrome and in Firefox", "::-webkit-slider-runnable-track" in h and "::-moz-range-track" in h and "::-moz-range-progress" in h)
+
+
+def offline_v2718():
+    """v2.7.18: new live page: 3D lines, events, history."""
+    import json, struct, tempfile
+    from pathlib import Path
+    g = ("M83\n;LAYER_CHANGE\n;Z:0.2\n;HEIGHT:0.2\nG1 Z0.2\n;WIDTH:0.5\n;TYPE:External perimeter\nG1 X10 Y10 F6000\nG1 X20 Y10 E1\nG1 X30 Y10 E1\nG1 X30 Y20 E1\nG1 E-0.8\nG1 X50 Y50\nG1 E0.8\n;TYPE:Internal infill\nG1 X60 Y50 E1\n"
+         ";LAYER_CHANGE\n;Z:0.4\n;HEIGHT:0.2\nG1 Z0.4\n;TYPE:Support material\nG1 X10 Y10\nG1 X20 Y10 E2\n").splitlines(True)
+    cfg = {"filament_diameter": "1.75", "filament_density": "1.07", "filament_type": "ASA", "bed_shape": "0x0,250x0,250x220,0x220", "layer_height": "0.2"}
+    f, b = m.paths_of(iter(g), cfg)
+    rows = [struct.unpack("<4h2H4B", b[i:i + 16]) for i in range(0, len(b), 16)]
+    few = m.paths_of(iter(g), cfg, most=3)[0]["lines"]
+    per_mm = 3.14159265 * 0.875 ** 2 * 1.07 / 1000
+    check("3D view: lines in printing order, straight pieces joined, kinds, layers; retractions do not count as filament; infill is left out first",
+          rows == [(1000, 1000, 3000, 1000, 20, 1, 0, 50, 20, 100), (3000, 1000, 3000, 2000, 20, 1, 0, 50, 20, 100), (5000, 5000, 6000, 5000, 20, 1, 2, 50, 20, 100), (1000, 1000, 2000, 1000, 40, 2, 6, 50, 20, 100)]
+          and abs(f["grams"][0] - 4 * per_mm) < 0.001 and abs(f["grams"][1] - 6 * per_mm) < 0.001 and f["bed"] == [250, 220] and f["material"] == "ASA" and few == 3, (rows, f, few))
+    fr = [{"time": "23:59:00", "state": "PRINTING", "progress_pct": 0}, {"time": "23:59:30", "state": "PRINTING", "progress_pct": 1}, {"time": "00:10:00", "state": "PAUSED", "progress_pct": 20},
+          {"time": "00:20:00", "state": "PRINTING", "progress_pct": 26}, {"time": "00:40:00", "state": "PRINTING", "progress_pct": 80}, {"time": "00:50:00", "state": "FINISHED", "progress_pct": 100}]
+    e = m.print_events(None, {"started": "2027-01-01 23:50:00", "running": True}, {"alarms": [{"time": "00:15:00", "score": 0.7}]}, fr)
+    check("event list: start, first layer, pause, alarm, quarters, end, in the right order over midnight",
+          [x["text"] for x in e] == ["Watching started", "First layer is being printed", "Paused", "Spaghetti alarm 1, score 0.7", "Printing again", "25 % done", "50 % done", "75 % done", "Finished"], [x["text"] for x in e])
+    keep = m.WATCH_DIR
+    with tempfile.TemporaryDirectory() as td:
+        try:
+            m.WATCH_DIR = Path(td)
+            for name, state, alarms in (("20270101_100000", "FINISHED", []), ("20270102_100000", "STOPPED", [{"score": 0.7}])):
+                d = Path(td) / name
+                d.mkdir()
+                (d / "state.json").write_text(json.dumps({"started": "2027-01-01 10:00:00", "running": False, "frames": 9, "print": {"state": state, "file": "part.bgcode", "elapsed_s": 5400, "progress_pct": 40}}))
+                (d / "inspect.json").write_text(json.dumps({"running": False, "alarms": alarms, "highest": 0.7}))
+            (Path(td) / "20270101_100000" / "timelapse.mp4").write_bytes(b"film")
+            h = m.print_history()
+            check("print history: newest first, result, video, sums", [r["result"] for r in h["runs"]] == ["stopped", "finished"] and h["runs"][1]["video"] and h["runs"][1]["progress_pct"] == 100
+                  and h["runs"][0]["file"] == "part" and h["sums"] == {"prints": 2, "hours": 3.0, "finished": 1, "ended": 2, "alarms": 1, "real": 0}, h)
+            import threading, urllib.request, urllib.error
+            s = m.page_server(0)
+            threading.Thread(target=s.serve_forever, daemon=True).start()
+            u = f"http://127.0.0.1:{s.server_address[1]}"
+            film = urllib.request.urlopen(u + "/run/20270101_100000/timelapse.mp4", timeout=5).read()
+            bad = []
+            for x in ("/run/20270101_100000/state.json", "/run/../slicemate.ini", "/run/20270103_100000/live.jpg"):
+                try:
+                    urllib.request.urlopen(u + x, timeout=5)
+                except urllib.error.HTTPError as err:
+                    bad.append(err.code)
+            s.shutdown()
+            s.server_close()
+            check("print history: only the picture and the video of a run can be fetched", film == b"film" and bad == [404] * 3, bad)
+        finally:
+            m.WATCH_DIR = keep
+    page = m.page_html()
+    check("live page: nothing is loaded from the internet, one page with 3D view, history and movable cards", "http://" not in page.replace("http://www.w3.org", "") and "https://" not in page and "webgl2" in page and 'id="past"' in page and "slicemate-cards" in page)
+
+
+def offline_v2717():
+    """v2.7.17: live video on the page."""
+    import threading, urllib.request
+
+    class Camera:
+        """ffmpeg that sends numbered pictures."""
+        made, ended = 0, 0
+
+        def __init__(self, put):
+            Camera.made += 1
+            self.run = True
+
+            def send():
+                n = 0
+                while self.run:
+                    n += 1
+                    put(b"\xff\xd8 %d \xff\xd9" % n)
+                    time.sleep(0.02)
+            threading.Thread(target=send, daemon=True).start()
+
+        def poll(self):
+            return None if self.run else 0
+
+        def kill(self):
+            Camera.ended += 1
+            self.run = False
+    keep = m.user_setting
+    on = ["on"]
+    s = m.page_server(0)
+    s.video = m.LiveVideo(Camera)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{s.server_address[1]}/live.mjpg"
+    try:
+        m.user_setting = lambda a, b: on[0] if (a, b) == ("page", "video") else keep(a, b)
+        idle = (Camera.made, s.video.state())
+        a, b = urllib.request.urlopen(url, timeout=5), urllib.request.urlopen(url, timeout=5)
+        first, second = a.read(2000), b.read(2000)
+        both = (Camera.made, s.video.viewers, s.video.state()["age"])
+        a.close()
+        time.sleep(0.3)
+        one = (Camera.ended, s.video.viewers)
+        b.close()
+        for _ in range(100):
+            if Camera.ended:
+                break
+            time.sleep(0.02)
+        after = (Camera.ended, s.video.viewers, s.video.state()["age"])
+        again = urllib.request.urlopen(url, timeout=5)
+        more = again.read(300)
+        again.close()
+        on[0] = "off"
+        try:
+            urllib.request.urlopen(url, timeout=5)
+            off = 200
+        except urllib.error.HTTPError as e:
+            off = e.code
+        check("live video: camera only opened while somebody looks, once for two viewers, closed after the last one, opened again, can be switched off",
+              idle == (0, {"on": True, "age": None}) and first.count(b"--picture") > 5 and b"image/jpeg" in second and both[:2] == (1, 2) and both[2] < 2 and one == (0, 1)
+              and after == (1, 0, None) and b"--picture" in more and Camera.made == 2 and off == 404, (idle, both, one, after, Camera.made, off))
+    finally:
+        m.user_setting = keep
+        s.video.close()
+        s.shutdown()
+        s.server_close()
+
+
+def offline_v2716():
+    """v2.7.16: only the area of the bed counts."""
+    keep = m.user_setting
+    text = [""]
+    try:
+        m.user_setting = lambda s, k: text[0] if (s, k) == ("inspect", "area") else keep(s, k)
+        none = m.inspect_area()
+        text[0] = "13.8,22.7 39.3,0 74,0 93.8,21.1 93.8,45.4 81.3,83.3 69.3,100 40.1,100 27.1,65.7 15.6,37"
+        a = m.inspect_area()
+        at = lambda x, y: bool(m.in_area(x / 1920, y / 1080, a))
+        real = [(990, 910), (995, 915), (300, 270), (1790, 250), (1000, 60), (1500, 800), (600, 760), (1000, 1070)]  # tangle of 27 Dec, corners of the bed high and low
+        false = [(34, 1010), (1856, 286), (1901, 276), (631, 34), (1814, 467)]  # spots on the frame that were seen in real prints
+        bad = []
+        for text[0] in ("10,10 20,20", "a,b c,d e,f", "10,10 20,20 130,5"):
+            try:
+                m.inspect_area()
+            except ValueError:
+                bad.append(1)
+        check("inspection area: bed in all heights inside, false spots on the frame outside, empty = whole picture, wrong text is reported",
+              none == [] and all(at(*p) for p in real) and not any(at(*p) for p in false) and len(bad) == 3, ([at(*p) for p in real], [at(*p) for p in false], bad))
+    finally:
+        m.user_setting = keep
+
+
+def offline_v2715():
+    """v2.7.15: live page on one screen."""
+    h = m.page_html()
+    check("live page: fills a computer screen without scrolling, small windows keep the long page", "@media(min-width:1200px) and (min-height:700px)" in h and "@media(max-width:1000px)" in h)
+
+
+def offline_v2714():
+    """v2.7.14: the real object on the live page."""
+    import json, struct, tempfile, zlib
+    from pathlib import Path
+    seg = lambda x0, x1, y, e=1: f"G1 X{x0} Y{y} F6000\nG1 X{x1} Y{y} E{e}\n"
+    g = "M83\n;TYPE:Custom\nG1 X0 Y0 F6000\nG1 X90 Y0 E9\n"
+    for i in range(1, 501):
+        z = round(i * 0.2, 1)
+        g += f";LAYER_CHANGE\n;Z:{z}\n;HEIGHT:0.2\nG1 Z{z}\n;WIDTH:0.5\n;TYPE:Skirt/Brim\n{seg(0, 90, 0)}" if i == 1 else f";LAYER_CHANGE\n;Z:{z}\n;HEIGHT:0.2\nG1 Z{z}\n;WIDTH:0.5\n"
+        g += ";TYPE:External perimeter\n" + (seg(10.25, 19.75, 5) if i <= 250 else seg(10.25, 39.75, 5)) + (";TYPE:Support material\n" + seg(30.25, 34.75, 5) if i <= 250 else "")
+    o = m.outline_of(iter(g.splitlines(True)))
+    check("object: front view of all layers, supports apart, no skirt and no purge line; many layers = fewer bands, all layers counted",
+          o["layers"] == 500 and o["top"] == 100 and len(o["rows"]) == 240 and o["wide"] == 120 and o["rows"][0][2:] == [[0, 40], [80, 20]] and o["rows"][-1][2:] == [[0, 120], []]
+          and o["rows"][0][0] == 0 and all(a[1] == b[0] for a, b in zip(o["rows"], o["rows"][1:])), (o["layers"], o["wide"], len(o["rows"]), o["rows"][0], o["rows"][-1]))
+    # binary G-code: stored, zlib and packed blocks (heatshrink written here with literals and one copy)
+    text = "G1 X10.5 Y2 E1\n;TYPE:Custom\nG1 X3\n"
+    lits = "".join("1" + format(b, "08b") for b in b"abc") + "0" + format(2, "012b") + format(5, "04b")
+    shrunk = int(lits.ljust(-(-len(lits) // 8) * 8, "0"), 2).to_bytes(-(-len(lits) // 8), "big")
+    half = lambda a, b: a | b << 4
+    packed = bytes([255, 255, 251, 255, 255, 247, half(13, 1), half(14, 7), half(12, 12)])
+    block = lambda kind, comp, data, raw, enc=0: struct.pack("<HHI", kind, comp, len(raw)) + (struct.pack("<I", len(data)) if comp else b"") + struct.pack("<H", enc) + data + b"\0" * 4
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        (td / "a.bgcode").write_bytes(b"GCDE" + struct.pack("<IH", 1, 1) + block(2, 0, b"x=1", b"x=1") + block(1, 0, text[:9].encode(), text[:9]) + block(1, 1, zlib.compress(text[9:].encode()), text[9:])
+                                      + block(1, 0, packed, packed, 2))
+        got = "".join(ln.rstrip("\n") + "\n" for ln in m.print_lines(td / "a.bgcode") if ln.strip())
+        check("binary G-code: blocks, a line across two blocks, MeatPack, heatshrink", got == text + "G1 X7\n" and m.heatshrink_decode(shrunk, 9, 12) == b"abcabcabc", (got, m.heatshrink_decode(shrunk, 9, 12)))
+        keep = (m.DATA_DIR, m.CALIB_DIR, m.SLICE_DIR, m.prusalink_get, m.prusalink_request, m.PRUSALINK_FILE, m.user_setting, m.WATCH_DIR, m.link_status)
+        run = td / "20270101_000000"
+        run.mkdir()
+        calls, mode, job = [], ["off"], {"file": {"display_name": "part.gcode", "name": "PART~1.GCO", "size": len(g.encode()), "refs": {"download": "/usb/PART~1.GCO"}}}
+        warm = {"file": "part.gcode", "state": "PRINTING", "progress_pct": 0, "nozzle": 170, "nozzle_target": 170, "z_mm": 0.2}
+        state = lambda p: (run / "state.json").write_text(json.dumps({"running": True, "heartbeat": time.time(), "print": p}))
+        result = lambda: (m.outline_main(run), json.loads((run / "outline.json").read_text()))[1]
+
+        class Answer:
+            """Printer that sends the file in pieces."""
+            def __init__(self, data):
+                self.data = data
+
+            def read(self, n):
+                a, self.data = self.data[:n], self.data[n:]
+                return a
+
+        def request(method, path, data=None, headers=None, timeout=5, sink=None):
+            calls.append((method, path))
+            return sink(Answer(g.encode()[:sent[0]])), 200
+        sent = [None]
+        try:
+            m.DATA_DIR = m.CALIB_DIR = m.SLICE_DIR = td
+            m.PRUSALINK_FILE = td / "none.json"
+            m.prusalink_get, m.prusalink_request = (lambda path, timeout=5: job), request
+            m.user_setting = lambda s, k: mode[0] if (s, k) == ("page", "fetch") else keep[6](s, k)
+            state(warm)
+            off = result()
+            mode[0] = "warmup"
+            fetched = result()
+            sent[0] = 1000
+            short = result()
+            sent[0] = None
+            state({**warm, "nozzle": 264, "nozzle_target": 265})
+            late = result()
+            check("printed file: fetched once from the printer during the warm-up only, not when switched off or begun; an incomplete file is not used, nothing is left over",
+                  off["state"] == "none" and "switched off" in off["why"] and fetched["state"] == "ok" and fetched["source"] == "printer" and fetched["layers"] == 500 and short["state"] == "none"
+                  and "incomplete" in short["why"] and "begun" in late["why"] and calls == [("GET", "/usb/PART~1.GCO")] * 2 and not (run / "print.tmp").exists(), (off, short, late, calls))
+            other = td / "elsewhere"
+            other.mkdir()
+            (td / "part.gcode").write_text("old version")
+            (other / "part.gcode").write_bytes(g.encode())
+            m.sent_files("part.gcode", other / "part.gcode")
+            n = len(calls)
+            here = result()
+            check("printed file: the copy on this PC is used, an older one with another size is not", here["source"] == "this PC" and here["layers"] == 500 and len(calls) == n, here.get("why"))
+            rows = lambda *z, pct=0: (run / "frames.jsonl").write_text("".join(json.dumps({"state": "PRINTING", "z_mm": v, "progress_pct": pct}) + "\n" for v in z))
+            obj = lambda p: m.print_object(run, {"print": p})["layer"]
+            rows(15.0, -0.1, 0.2)
+            before = obj(warm)
+            first = obj({**warm, "nozzle": 264, "nozzle_target": 265})
+            rows(50.4, 50.0, 50.2, pct=48)
+            mid, pause = obj({**warm, "progress_pct": 48}), obj({"state": "PAUSED", "progress_pct": 48})
+            check("layer counter: 0 during the warm-up, lift of the nozzle ignored, right during a pause and at the end", (before, first, mid, pause, obj({"state": "FINISHED"})) == (0, 1, 250, 250, 500), (before, first, mid, pause))
+            m.WATCH_DIR, m.link_status = td, lambda: {"state": "PRINTING"}
+            n = len(calls)
+            try:
+                m.fetch_test()
+                busy = ""
+            except ValueError as e:
+                busy = str(e)
+            check("download test: refused while a print runs", "idle" in busy and len(calls) == n, busy)
+        finally:
+            m.DATA_DIR, m.CALIB_DIR, m.SLICE_DIR, m.prusalink_get, m.prusalink_request, m.PRUSALINK_FILE, m.user_setting, m.WATCH_DIR, m.link_status = keep
+            m.OUTLINE_CACHE.clear()
+
+
+def offline_v2713():
+    """v2.7.13: the nozzle of the vase waits for the real start."""
+    h = m.page_html()
+    h = h.decode("utf-8") if isinstance(h, bytes) else h
+    check("live page: the nozzle of the vase only moves when the print has really started",
+          "busy=live&&started(P)" in h and "p.progress_pct>0||p.nozzle_target>=180" in h)
+
+
+def offline_v2712():
+    """v2.7.12: fixed scales in the temperature chart, chamber on the right."""
+    h = m.page_html()
+    h = h.decode("utf-8") if isinstance(h, bytes) else h
+    check("live page: fixed scales, 0 to 400 left, 0 to 60 right for the chamber",
+          "LEFT=400,RIGHT=60" in h and 'id="yr"' in h and 'k==="chamber"?RIGHT:LEFT' in h and "top=Math.ceil" not in h)
+
+
+def offline_v2711():
+    """v2.7.11: shrinkage test printed with the compensation of the preset."""
+    fx, fz = 100 / 99.6, 100 / 99.8
+    c = [round(140 * fx, 3), round(20 * fx, 3), round(140 * fx, 3), round(20 * fx, 3), 120.2, 20.0, 20.0, round(15 * fx, 3), round(15 * fx, 3)]
+    wall = 0.06  # constant error of the walls: must drop out
+    real = lambda xy, z: [round(v * (1 - xy / 100) + wall, 4) for v in c[:4]] + [round(v * (1 - z / 100), 4) for v in c[4:7]] + [round(v * (1 - xy / 100) + wall, 4) for v in c[7:]]
+    a = m.shrinkage_from(real(0.4, 0.2), 140, 120, c)[1]
+    b = m.shrinkage_from(real(0.55, 0.1), 140, 120, c)[1]
+    old = m.shrinkage_from(real(0.55, 0.1), 140, 120)[0]
+    d = m.shrinkage_from([v for i, v in enumerate(real(0.5, 0)) if i not in (4, 5, 6)], 140, 0, [v for i, v in enumerate(c) if i not in (4, 5, 6)])[1]
+    k = ("filament_shrinkage_compensation_xy", "filament_shrinkage_compensation_z")
+    check("shrinkage with compensation on: the full value comes out, not the rest; wall error and whole layers drop out; also without the tall post",
+          [a[x] for x in k] == ["0.4%", "0.2%"] and [b[x] for x in k] == ["0.55%", "0.1%"] and abs(old[0]["shrinkage_pct"] - 0.15) < 0.011 and d == {k[0]: "0.5%"}, (a, b, old, d))
+
+
+def offline_v2710():
+    """v2.7.10: chamber temperature and filtration fan from the printer's own metrics."""
+    import socket, tempfile
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    p = m.PrinterMetrics(port)
+    taken = p.open()
+    s.close()
+    ok = p.open() and p.open()
+    out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    out.sendto(b"<14>1 - x buddy - - - msg=1,tm=2,v=4 pos_x v=1.0 5\nchamber_temp v=48.250000 12\nxbe_fan,fan=1 pwm=80i,rpm=1500i 3\nxbe_fan,fan=3 pwm=128i,rpm=2710i 4\nchamber_ttemp v=nan 1", ("127.0.0.1", port))
+    for _ in range(100):
+        if p.values():
+            break
+        time.sleep(0.02)
+    got = p.values()
+    p.seen["chamber"] = (time.monotonic() - 60, 48.25)
+    old = p.values()
+    p.close()
+    again = m.PrinterMetrics(port)
+    free = again.open()
+    again.close()
+    check("printer metrics: chamber and filtration fan are read, no number = left out, old values are dropped, a used port is left alone and given back at the end",
+          taken is False and ok and got == {"chamber": 48.25, "fan_filter": 2710.0} and old == {"fan_filter": 2710.0} and free and p.values() == {}, (taken, ok, got, old, free))
+    link = lambda name, state="PRINTING": {"state": state, "nozzle": {"temp": 260, "target": 260}, "job": {"file": name}}
+    v = m.watch_values(link("a.gcode"), None, {"chamber": 48.2, "fan_filter": 2700.0})
+    w = m.watch_values(link("a.gcode"))
+
+    class Fake:
+        log = []
+        open = lambda self: self.log.append("open") or True
+        close = lambda self: self.log.append("close")
+        values = lambda self: {"chamber": 50.0}
+        nozzle = lambda self: None
+        new_way = lambda self: []
+
+    class Cam:
+        poll = kill = lambda self: None
+    res = []
+    for name in ("part.gcode", "flow_test_17.gcode"):
+        clock, Fake.log = [1000.0], []
+        def sleep(x):
+            clock[0] += 1
+        st = m.watch_loop(m.Path(tempfile.mkdtemp()), 10, lambda i, put: Cam(), lambda: link(name) if clock[0] < 1030 else link(name, "FINISHED"), lambda: clock[0], sleep, Fake())
+        res.append(("open" in Fake.log, Fake.log[-1], st.get("metrics")))
+    check("printer metrics: merged into the values; the port is taken only during a print and never during a PrusaPATuner test", v["chamber"] == 48.2 and v["fan_filter"] == 2700 and w["chamber"] is None
+          and w["fan_filter"] is None and res == [(True, "close", "on"), (False, "close", None)], (v, res))
+
+
+def offline_v279():
+    """v2.7.9: shrinkage compensation for slices without the window."""
+    import tempfile, zipfile
+    d = m.Path(tempfile.mkdtemp())
+    F = lambda xy, z: {"filament_shrinkage_compensation_xy": xy, "filament_shrinkage_compensation_z": z}
+    f = [m.shrink_factors(x) for x in ({}, F("0%", "0%"), F("0.4%", "0.2%"), F("0.4%,0.4%", "0%,0%"), F("0.4%,0.3%", "0%,0%"))]
+    check("shrinkage: PrusaSlicer's formula; none without a value or when the filaments differ", f[0] == f[1] == f[4] == (1, 1)
+          and abs(f[2][0] - 100 / 99.6) < 1e-12 and abs(f[2][1] - 100 / 99.8) < 1e-12 and f[3] == (100 / 99.6, 1), f)
+    def box(x0, y0, z0, a, h):
+        p = [(x0 + a * i, y0 + a * j, z0 + h * k) for k in (0, 1) for j in (0, 1) for i in (0, 1)]
+        return [(p[i], p[j], p[k]) for i, j, k in ((0, 2, 1), (1, 2, 3), (4, 5, 6), (5, 7, 6), (0, 1, 4), (1, 5, 4), (2, 6, 3), (3, 6, 7), (0, 4, 2), (2, 4, 6), (1, 3, 5), (3, 7, 5))]
+    def dims(tris):
+        return [(round(min(p[a] for t in tris for p in t), 3), round(max(p[a] for t in tris for p in t), 3)) for a in range(3)]
+    m.write_plate_3mf(d / "a.3mf", [("one", box(0, 0, 0, 20, 10)), ("two", box(0, 0, 0, 50, 5))], [(0, 30, 40), (1, 100, 100), (0, 200, 10)], {"layer_height": "0.2"})
+    out, info = m.shrink_model("x", d / "a.3mf", F("10%", "20%"), d / "t" if (d / "t").mkdir() is None else None)
+    got = [dims(i["triangles"]) for i in m.read_3mf(out)]
+    same = m.shrink_model("x", d / "a.3mf", F("0%", "0%"), d)
+    check("shrinkage 3mf: every object grows around its own middle and from the bed, the rest of the file stays, 0 % leaves the file alone", info == {"xy_pct": 10.0, "z_pct": 20.0}
+          and got[0] == [(28.889, 51.111), (38.889, 61.111), (0, 12.5)] and got[1] == [(97.222, 152.778), (97.222, 152.778), (0, 6.25)] and got[2][0] == (198.889, 221.111)
+          and zipfile.ZipFile(out).read("Metadata/Slic3r_PE.config") == zipfile.ZipFile(d / "a.3mf").read("Metadata/Slic3r_PE.config") and same == (d / "a.3mf", None), (info, got, same))
+    m.write_stl(d / "b.stl", box(5, 5, 0, 100, 5))
+    out, _ = m.shrink_model("x", d / "b.stl", F("0.4%", "0.4%"), d / "t")
+    s = dims(m.read_stl(out))
+    (d / "g.gcode").write_bytes(b"G1 X1\n; filament_shrinkage_compensation_xy = 0%\r\n; filament_shrinkage_compensation_z = 0%\n; x = 0%\n")
+    m.shrink_restore(d / "g.gcode", F("0.4%", "0.3%"))
+    g = (d / "g.gcode").read_bytes()
+    check("shrinkage stl: 100 mm become 100.402 mm; the G-code names the real values", abs(s[0][1] - s[0][0] - 100.402) < 0.002 and abs(s[2][1] - 5.02) < 0.001
+          and g == b"G1 X1\n; filament_shrinkage_compensation_xy = 0.4%\r\n; filament_shrinkage_compensation_z = 0.3%\n; x = 0%\n", (s, g))
+
+
+def offline_v278():
+    """v2.7.8: the page shows only a new picture."""
+    import os, tempfile
+    d = m.Path(tempfile.mkdtemp())
+    run = {"running": True, "interval_s": 10}
+    none = m.live_picture(d, run)
+    (d / "live.jpg").write_bytes(b"x")
+    new, over = m.live_picture(d, run), m.live_picture(d, {**run, "running": False})
+    os.utime(d / "live.jpg", (time.time() - 40,) * 2)
+    old, slow = m.live_picture(d, run), m.live_picture(d, {**run, "interval_s": 60})
+    check("live page: no picture before the first one, new = shown, 40 s old = not shown (but fine at one picture per minute), never after the end", none is None and new["fresh"]
+          and not over["fresh"] and not old["fresh"] and slow["fresh"] and old["id"] != new["id"], (none, new, over, old, slow))
+
+
+def offline_v277():
+    """v2.7.7: the printer's values are kept for the page and its curves."""
+    import tempfile
+    link = {"state": "PRINTING", "nozzle": {"temp": 259.8, "target": 260.0}, "bed": {"temp": 99.9, "target": 100.0}, "z_mm": 1.2, "speed_pct": 100, "flow_pct": 95,
+            "fans_rpm": {"hotend": 5200, "print": 0}, "job": {"progress_pct": 12.0, "time_printing_s": 600, "time_remaining_s": 3000, "file": "a.bgcode"}}
+    v = m.watch_values(link)
+    end = m.watch_values({"state": "FINISHED"}, v)
+    warm = m.watch_values({**link, "chamber": {"temp": 48.5, "target": 50}})
+    check("values: temperatures, fans, speed, flow and times; not reported = None; file and elapsed time stay after the end", v["nozzle"] == 259.8 and v["bed_target"] == 100.0
+          and v["chamber"] is None and warm["chamber"] == 48.5 and warm["chamber_target"] == 50 and v["fan_hotend"] == 5200 and v["fan_print"] == 0 and v["elapsed_s"] == 600
+          and end["file"] == "a.bgcode" and end["elapsed_s"] == 600 and end["nozzle"] is None and end["remaining_s"] is None, (v, end))
+    f, clock = m.Path(tempfile.mkdtemp()), [1000.0]
+
+    class Cam:
+        poll = kill = lambda self: None
+
+    def sleep(x):
+        clock[0] += 1
+    m.watch_loop(f, 10, lambda i, put: Cam(), lambda: link if clock[0] < 1300 else {"state": "FINISHED"}, lambda: clock[0], sleep)
+    rows = m.read_jsonl(f / "values.jsonl")
+    check("values: one line every 15 s, also without a camera picture; curves are thinned with first and last value", 25 <= len(rows) <= 34 and rows[0]["nozzle"] == 259.8
+          and rows[-1]["nozzle"] is None and m.thin(list(range(1000)), 10)[0] == 0 and m.thin(list(range(1000)), 10)[-1] == 999 and len(m.thin(list(range(1000)), 10)) == 10
+          and m.thin([1, 2], 10) == [1, 2], (len(rows), rows[:1], rows[-1:]))
+
+
+def offline_v276():
+    """v2.7.6: last picture after the print, time-lapse, phone message, verdicts and limit advice, live page."""
+    import json, tempfile, threading, urllib.error, urllib.request
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    d = m.Path(tempfile.mkdtemp())
+    keep = (m.USER_INI_FILE, m.WATCH_DIR, m.show_notification, m.find_ffmpeg)
+    try:
+        m.USER_INI_FILE, m.WATCH_DIR, m.show_notification = d / "slicemate.ini", d / "watch", lambda a, b: True
+        # the camera is lost at the end of the print: the watcher waits for one more picture, but not forever
+        for name, back in (("back", 80), ("never", 9999)):
+            f, clock, cams = d / name, [1000.0], []
+            f.mkdir()
+
+            class Cam:
+                dead = False
+                poll = lambda self: 1 if self.dead else None
+                kill = lambda self: setattr(self, "dead", True)
+
+                def __init__(self, put):
+                    self.put = put
+                    cams.append(self)
+
+            def sleep(x):
+                clock[0] += 1
+                t = clock[0] - 1000
+                if cams and not cams[-1].dead and t % 10 == 0:
+                    if 95 <= t < 100 + back:
+                        cams[-1].dead = True
+                    else:
+                        cams[-1].put(b"\xff\xd8x\xff\xd9")
+            st = m.watch_loop(f, 10, lambda i, put: Cam(put), lambda: {"state": "PRINTING" if clock[0] < 1100 else "FINISHED"}, lambda: clock[0], sleep)
+            last = m.read_jsonl(f / "frames.jsonl")[-1]
+            check(f"watcher: camera lost at the end ({name}): waits for a picture of the finished part, but not longer than allowed", st["ended"] == "print over (FINISHED)"
+                  and ((last["state"] == "FINISHED" and clock[0] < 1220) if name == "back" else clock[0] - 1100 <= m.WATCH_TAIL_MAX_S + 10), (st, last, clock))
+        # time-lapse
+        row = lambda i, s, z: {"frame": f"f{i}.jpg", "state": s, "z_mm": z}
+        warm = [row(i, "PRINTING", z) for i, z in enumerate([10] * 20 + [40, 0.3, 5, -0.1, 0.1, 40])]
+        rows = warm + [row(100 + i, "PRINTING", 0.2 + i * 0.05) for i in range(3000)] + [row(9999, "FINISHED", 150)]
+        pick, fps = m.timelapse_pick(rows)
+        few, slow = m.timelapse_pick(rows[:26] + rows[26:86])
+        check("time-lapse: the warm-up is left out, at most 40 s, first and last picture kept, a short print is shown slower", pick[0]["frame"] == "f100.jpg"
+              and pick[-1]["frame"] == "f9999.jpg" and len(pick) == 1000 and fps == 25 and len(few) == 60 and slow == 6 and m.timelapse_pick([])[0] == [], (pick[0], len(pick), fps, len(few), slow))
+        run = m.WATCH_DIR / "20260101_100000"
+        run.mkdir(parents=True)
+        (run / "state.json").write_text(json.dumps({"running": False, "ended": "print over", "frames": 3, "print": {"file": "<b>x</b>.gcode", "z_mm": 3}}))
+        (run / "live.jpg").write_bytes(b"\xff\xd8live\xff\xd9")
+        check("time-lapse: too few pictures are reported", not m.timelapse(run, [m.TIMELAPSE_CPU])["ok"])
+        # phone, with a small server on this PC in place of ntfy
+        got = []
+
+        class Ntfy(BaseHTTPRequestHandler):
+            def do_PUT(self):
+                got.append((self.path, dict(self.headers), self.rfile.read(int(self.headers["Content-Length"]))))
+                self.send_response(200 if len(got) < 4 else 429)
+                self.end_headers()
+            log_message = lambda self, *a: None
+        srv = HTTPServer(("127.0.0.1", 0), Ntfy)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        off = m.phone_send("a", "b")
+        ini = f"[phone]\nserver = http://127.0.0.1:{srv.server_address[1]}/\ntopic = my-topic_1\n"
+        m.USER_INI_FILE.write_text(ini)
+        one = m.phone_send("Title \u00fc\nX", "Z 5 mm", run / "live.jpg")
+        two = m.phone_send("T", "Gr\u00fc\u00dfe", None)
+        m.USER_INI_FILE.write_text(ini + "picture = off\n")
+        three = m.phone_send("T", "x", run / "live.jpg")
+        four = m.phone_send("T", "x")
+        srv.shutdown()
+        srv.server_close()
+        five = m.phone_send("T", "x")
+        m.USER_INI_FILE.write_text("[phone]\ntopic = a/b?c\n")
+        six = m.phone_send("T", "x")
+        check("phone: off without a topic, message with and without picture, header without line breaks, errors never show the topic", off == "off" and one == two == three == "sent"
+              and got[0][0] == "/my-topic_1" and got[0][2] == b"\xff\xd8live\xff\xd9" and got[0][1]["Message"] == "Z 5 mm" and got[0][1]["Title"] == "Title ? X"
+              and got[1][2] == "Gr\u00fc\u00dfe".encode() and got[2][2] == b"x" and all(x.startswith("error") and "my-topic" not in x for x in (four, five, six)), (off, one, two, three, four, five, six, got[:1]))
+        # verdicts
+        m.USER_INI_FILE.unlink()
+        al = [{"time": "10:00", "z_mm": 1, "score": 0.4, "level": 0.3, "frame": "frame_00001.jpg"}, {"time": "10:20", "z_mm": 2, "score": 0.6, "level": 0.5, "frame": "frame_00002.jpg"}]
+        (run / "inspect.json").write_text(json.dumps({"running": False, "alarms": al, "limit": 0.25, "highest": 0.6}))
+        (run / "inspect.jsonl").write_text("".join(json.dumps({"frame": f"frame_{i:05d}.jpg", "score": v}) + "\n" for i, v in enumerate([0.1, 0.2, 0.15, 0.18, 0.22])) + '{"half')
+        (run / "frame_00001.jpg").write_bytes(b"one")
+        none = m.limit_advice()
+        a = m.print_watch("false_alarm", alarm=1)
+        b = m.print_watch("real")
+        c = m.feedback("missed")
+        again = m.feedback("real", 1)
+        bad = 0
+        for x in (("real", 9), ("false", "x"), ("nonsense", None), ("real", 0)):
+            try:
+                m.feedback(*x)
+            except (ValueError, TypeError):
+                bad += 1
+        check("verdicts: saved with the picture, advice between false and real, a changed verdict replaces the old one, a contradiction is told, wrong input refused",
+              none["suggested"] is None and none["note"] == "no verdicts yet" and a["limit_advice"]["suggested"] == 0.33 and b["limit_advice"]["suggested"] == 0.4 and b["alarm"] == 2
+              and "cannot separate" in c["limit_advice"]["note"] and again["limit_advice"]["suggested"] == 0.16 and again["limit_advice"]["verdicts"] == {"real": 2, "false": 0, "missed": 1}
+              and bad == 4 and (m.WATCH_DIR / "feedback" / "20260101_100000_frame_00001_false.jpg").read_bytes() == b"one", (none, a, b, c, again, bad))
+        # live page
+        s = m.page_server(0)
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{s.server_address[1]}"
+
+        def ask(path, head=None, data=None):
+            req = urllib.request.Request(base + path, data=data, headers=head or {})
+            try:
+                with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=5) as r:
+                    return r.status, r.read()
+            except urllib.error.HTTPError as e:
+                return e.code, b""
+        page, info, pic = ask("/"), json.loads(ask("/data")[1]), ask("/live.jpg?1")
+        out = [ask("/../slicemate.ini")[0], ask("/alarm/1")[0], ask("/alarm/..")[0], ask("/data", {"Host": "evil.example"})[0], ask("/feedback", {}, b"{}")[0],
+               ask("/quit", {"Host": "evil.example", "X-SliceMate": "1"}, b"{}")[0]]
+        head = {"X-SliceMate": "1"}
+        good = json.loads(ask("/feedback", head, b'{"verdict": "false", "alarm": 2}')[1])
+        wrong = [json.loads(ask("/feedback", head, x)[1])["ok"] for x in (b'{"verdict": "x"}', b"[]", b"no json", b'{"verdict": "real", "alarm": [1]}')]
+        after = json.loads(ask("/data")[1])
+        ask("/quit", head, b"{}")
+        s.shutdown()
+        s.server_close()
+        check("live page: page, data and picture; other files, foreign hosts and requests without the header are refused; verdict buttons work", page[0] == 200 and b"SliceMate live" in page[1]
+              and info["run"] == run.name and [x["v"] for x in info["scores"]] == [0.1, 0.2, 0.15, 0.18, 0.22] and info["history"] == [] and pic == (200, b"\xff\xd8live\xff\xd9") and out == [404, 404, 404, 403, 403, 403]
+              and good["ok"] and wrong == [False] * 4 and after["verdicts"] == {"1": "real", "2": "false"} and s.leave is True and "topic" not in json.dumps(info["phone"]), (out, good, wrong, after["verdicts"]))
+    finally:
+        m.USER_INI_FILE, m.WATCH_DIR, m.show_notification, m.find_ffmpeg = keep
+
+
+def offline_v274():
+    """v2.7.4: slicemate.ini and the choice of the graphics card; the print watcher with a simulated camera and printer."""
+    import json, tempfile
+    d = m.Path(tempfile.mkdtemp())
+    keep = (m.USER_INI_FILE, m.WATCH_DIR, m.camera_url, m.find_ffmpeg)
+    cards = [{"index": 0, "name": "Radeon Pro 570X", "memory_gb": 4.0}, {"index": 1, "name": "NVIDIA GeForce RTX 3080", "memory_gb": 10.0}]
+    try:
+        m.USER_INI_FILE, m.WATCH_DIR = d / "slicemate.ini", d / "watch"
+        a = m.gpu_choice(cards)
+        picks = {}
+        for v in ("rtx", "off", "Arc", "PRIMARY", ""):
+            m.USER_INI_FILE.write_text(f"\ufeff[gpu]\ncard = {v}  ; comment\n", encoding="utf-8")
+            picks[v] = m.gpu_choice(cards)
+        check("slicemate.ini: primary card by default, part of a name, off, unknown name = processor with a note", a["card"]["index"] == 0
+              and picks["rtx"]["card"]["index"] == 1 and picks["off"]["card"] is None and picks["Arc"]["card"] is None and "570X" in picks["Arc"]["note"]
+              and picks["PRIMARY"]["card"]["index"] == 0 and picks[""]["card"]["index"] == 0 and m.gpu_choice([])["card"] is None
+              and m.user_setting("watch", "interval") == "10", picks)
+        m.USER_INI_FILE.write_text("no section\n")
+        bad = 0
+        try:
+            m.user_setting("gpu", "card")
+        except ValueError:
+            bad = 1
+        m.USER_INI_FILE.unlink()
+        pic = lambda n: b"\xff\xd8" + bytes([n]) * 50 + b"\xff\x00\x01\xff\xd9"
+        s = b"xx" + pic(1) + pic(2) + pic(3)
+        whole, rest = m.jpeg_split(s[:-5])
+        more, rest2 = m.jpeg_split(rest + s[-5:])
+        check("watcher: a damaged ini is reported, the picture stream is cut at the right places", bad == 1 and whole == [pic(1), pic(2)] and more == [pic(3)]
+              and len(rest2) <= 1, (bad, len(whole), len(more)))
+
+        class Cam:
+            """Simulated ffmpeg: one picture per interval; ends after 'dies' pictures, hangs after 'hangs'."""
+            def __init__(self, put, dies=None, hangs=None):
+                self.put, self.n, self.next, self.dies, self.hangs, self.dead = put, 0, clock[0], dies, hangs, False
+                cams.append(self)
+
+            def poll(self):
+                return 1 if self.dead else None
+
+            def kill(self):
+                self.dead = True
+
+            def tick(self):
+                if self.dead or clock[0] < self.next or self.n == self.hangs:
+                    return
+                self.put(pic(self.n % 200))
+                self.n += 1
+                self.next += 10
+                self.dead = self.n == self.dies
+
+        def run(name, states, cam, stop_at=None):
+            """Watch a print whose state changes at the given times."""
+            clock[0] = 1000.0
+            cams.clear()
+            f = d / name
+            f.mkdir()
+
+            def status():
+                state = [v for t, v in states if clock[0] - 1000 >= t][-1]
+                if state == "ERR":
+                    raise OSError("busy")
+                return {"state": state, "z_mm": round((clock[0] - 1000) / 100, 2), "job": {"progress_pct": 5, "file": "part.gcode"} if state == "PRINTING" else {}}
+
+            def sleep(x):
+                clock[0] += 1
+                if cams:
+                    cams[-1].tick()
+                if stop_at and clock[0] - 1000 > stop_at:
+                    (f / "stop").write_text("")
+            st = m.watch_loop(f, 10, lambda i, put: cam(put), status, lambda: clock[0], sleep)
+            return f, st, [json.loads(x) for x in (f / "frames.jsonl").read_text().splitlines()]
+        clock, cams = [0.0], []
+        f, st, rows = run("a", [(0, "IDLE"), (30, "PRINTING"), (100, "ERR"), (130, "ATTENTION"), (150, "PRINTING"), (300, "FINISHED")], lambda put: Cam(put, dies=8))
+        check("watcher: frames with state and Z until the print is over, camera reopened after a drop, status errors survived", st["ended"] == "print over (FINISHED)"
+              and not st["running"] and st["reconnects"] >= 2 and st["status_errors"] >= 3 and st["frames"] == len(rows) == len(list(f.glob("frame_*.jpg"))) >= 25
+              and rows[0]["state"] == "IDLE" and rows[10]["state"] == "PRINTING" and rows[10]["z_mm"] > 0.5 and rows[-1]["state"] == "FINISHED"
+              and st["print"]["file"] == "part.gcode" and (f / "live.jpg").read_bytes() == (f / rows[-1]["frame"]).read_bytes()
+              and not list(f.glob("*.tmp")) and json.loads((f / "state.json").read_text())["ended"] == st["ended"], (st, rows[-1:]))
+        f2, st2, _ = run("b", [(0, "PRINTING")], lambda put: Cam(put, hangs=3), stop_at=200)
+        f3, st3, _ = run("c", [(0, "IDLE")], lambda put: Cam(put))
+        old, m.WATCH_MAX_MB = m.WATCH_MAX_MB, 0.0002
+        f4, st4, rows4 = run("e", [(0, "PRINTING"), (200, "STOPPED")], lambda put: Cam(put))
+        m.WATCH_MAX_MB = old
+        check("watcher: a hanging stream is reopened, the stop file ends it, no print = it gives up, the size limit keeps only the live picture",
+              st2["ended"] == "stopped by the user" and st2["reconnects"] >= 2 and "no print started" in st3["ended"] and cams[-1].dead
+              and len(rows4) < 6 and "only live.jpg" in st4["note"] and st4["ended"] == "print over (STOPPED)", (st2, st3, st4))
+        none = m.print_watch()
+        r = m.WATCH_DIR / "20260101_000000"
+        r.mkdir(parents=True)
+        (r / "state.json").write_text(json.dumps({"running": True, "heartbeat": time.time() - 999, "frames": 7, "mb": 1.5}))
+        dead = m.print_watch()
+        (r / "state.json").write_text(json.dumps({"running": True, "heartbeat": time.time() + 60, "frames": 7, "mb": 1.5}))
+        real_page, m.page_start = m.page_start, lambda flags: "off"  # no page and no browser in a test
+        twice = m.print_watch("start")
+        m.page_start = real_page
+        (r / "state.json").write_text(json.dumps({"running": False, "ended": "x", "frames": 7, "mb": 1.5}))
+        idle = m.print_watch("stop")
+        m.camera_url, m.find_ffmpeg = (lambda: "rtsp://x/live"), (lambda: "ffmpeg")
+        errs = 0
+        for a in (("start", 0), ("start", "abc"), ("start", 999), ("pause", None)):
+            try:
+                m.print_watch(*a)
+            except ValueError:
+                errs += 1
+        check("watcher tool: a dead watcher is recognised, never two at once, wrong values are refused before anything starts", none["running"] is False
+              and dead["running"] is False and "without a word" in dead["ended"] and dead["frames"] == 7 and twice["already_running"] is True
+              and idle["note"] == "no watcher is running" and errs == 4 and len(list(m.WATCH_DIR.glob("*/"))) == 1, (none, dead, twice, idle, errs))
+    finally:
+        m.USER_INI_FILE, m.WATCH_DIR, m.camera_url, m.find_ffmpeg = keep
 
 
 def offline_calib_finish():
@@ -2454,23 +3990,49 @@ def offline_calib_finish():
         check("calib tools: status without a session, start, build with reading help, result", v0["sessions"] == [] and v1["nozzle"] == "0.6 mm high flow"
               and "why" in v1 and "file" in v2["session"] and "read" in v2["session"] and v3["session"]["progress"] == "1 of 2", (v0, v1, v2, v3))
         kw = {"base_dir": str(d / "ps")}
-        early = m.calibration_finish(**kw)
+        early = m.calibration_finish(name="Test PLA calibrated 0.6 HF", **kw)
         m.calibration_cycle("build")
         m.calibration_result(z=12)
-        plan = m.calibration_finish(**kw)
+        plan = m.calibration_finish(name="Test PLA calibrated 0.6 HF", **kw)
+        inplan = m.calibration_finish(**kw)
         check("calib tools: finish is only a plan, unfinished tests named", "pressure_advance" in early["warning"] and plan["needs_confirmation"] and "warning" not in plan
               and plan["name"] == "Test PLA calibrated 0.6 HF" and not seen and len(list((d / "ps" / "filament").iterdir())) == 1
               and [(x["before"], x["after"]) for x in plan["results"]] == [(215.0, 220.0), (24.0, "unchanged"), (None, "unchanged"), (0.02, 0.022)], (early, plan))
         good[0] = False
-        no = m.calibration_finish(confirm=True, **kw)
+        no = m.calibration_finish(name="Test PLA calibrated 0.6 HF", confirm=True, **kw)
         check("calib tools: bad control print -> no preset", not no["ok"] and len(list((d / "ps" / "filament").iterdir())) == 1, no)
         good[0] = True
-        yes = m.calibration_finish(confirm=True, **kw)
+        yes = m.calibration_finish(name="Test PLA calibrated 0.6 HF", confirm=True, **kw)
         new = m.read_config_file(yes["file"])[0]
         check("calib tools: new preset with the results, first layer keeps its distance, notes kept, base untouched", yes["ok"] and new["temperature"] == "220"
               and new["first_layer_temperature"] == "225" and new["filament_max_volumetric_speed"] == "24" and "M572 S0.022{endif}" in new["start_filament_gcode"]
-              and new["filament_notes"].startswith('"old\\nnote\\nSliceMate calibration') and mine.read_text() == text
+              and new["filament_notes"].startswith('"old\\nCalibration: Partly Calibrated (0.6 mm HF nozzle, ')
+              and "\\nnote\\nSliceMate calibration" in new["filament_notes"] and mine.read_text() == text
               and yes["control_print"] == "c.gcode" and m.calibration_cycle()["preset"] == yes["name"], (yes, new))
+        # Without a name the existing preset gets the results (v2.8.0).
+        keep2 = m.PRESET_DIR, m.PRESET_VERSIONS_DIR, m.slicer_open
+        m.PRESET_DIR, m.PRESET_VERSIONS_DIR, is_open = d / "calibration" / "presets", d / "calibration" / "presets" / "versions", [True]
+        m.slicer_open = lambda: is_open[0]
+        try:
+            mine.write_text("# My title\n" + text)
+            held = m.calibration_finish(confirm=True, **kw)
+            is_open[0], good[0] = False, False
+            bad_ctl = m.calibration_finish(confirm=True, **kw)
+            same = mine.read_text() == "# My title\n" + text
+            good[0] = True
+            ins = m.calibration_finish(confirm=True, **kw)
+            after, again = mine.read_text(), m.calibration_finish(**kw)
+            got = m.read_config_file(mine)[0]
+            check("existing preset: finish without a name changes the filament's own preset, no new file; not with PrusaSlicer open or a bad control print",
+                  inplan["needs_confirmation"] and inplan["name"] == "Test PLA" and set(inplan["changes"]) == {"temperature", "first_layer_temperature", "pressure_advance"}
+                  and held.get("close_prusaslicer") and not bad_ctl["ok"] and same and ins["ok"] and ins["name"] == "Test PLA" and got["temperature"] == "220"
+                  and got["first_layer_temperature"] == "225" and "M572 S0.022{endif}" in got["start_filament_gcode"] and after.startswith("# My title\n# generated by")
+                  and "Calibration: Partly Calibrated (0.6 mm HF nozzle, " in got["filament_notes"] and got["filament_notes"].startswith('"old\\n')
+                  and sorted(f.name for f in (d / "ps" / "filament").iterdir()) == ["Test PLA calibrated 0.6 HF.ini", "Test PLA.ini"]
+                  and m.Path(ins["before_kept"]).read_text() == "# My title\n" + text and "nothing to write" in again["note"], (inplan, held, bad_ctl, ins, again))
+        finally:
+            m.PRESET_DIR, m.PRESET_VERSIONS_DIR, m.slicer_open = keep2
+            mine.write_text(text)
         cfg.write_text(cfg.read_text().replace("\ntemperature = 215", "\ntemperature = 225").replace("speed = 24", "speed = 20"))
         m.calibration_cycle("restart", "quick", str(cfg))
         m.calibration_cycle("skip")
@@ -2485,7 +4047,7 @@ def offline_calib_finish():
               and set(start["preset_differs"]) == {"temperature", "filament_max_volumetric_speed"}
               and start["preset_differs"]["temperature"] == {"tests": "225", "saved_preset": "215"} and "preset_differs" not in v1, start)
         bad = 0
-        for fn in (lambda: m.calibration_cycle("print"), lambda: m.calibration_cycle(filament="PETG"), lambda: m.calibration_finish(confirm=True, **kw)):
+        for fn in (lambda: m.calibration_cycle("print"), lambda: m.calibration_cycle(filament="PETG"), lambda: m.calibration_finish(name="Test PLA calibrated 0.6 HF", confirm=True, **kw)):
             try:
                 fn()
             except ValueError:
@@ -3420,6 +4982,10 @@ def make_gcode(path, material="ASA", brim=0, slowdown=8, fast_flow=True, fast_tr
     for x, y in ((130, 10), (130, 130), (10, 130), (10, 10)):
         ext(x, y, vpm, 6000)
     # layer 2: one fast infill line (flow = vpm * speed); 20 mm3/s needs 222 mm/s
+    if bridge <= 10:
+        w(";TYPE:Internal infill")
+        travel(20, 50)
+        ext(20 + bridge, 50, vpm, 6000)
     layer(2, 0.4)
     w(";TYPE:Internal infill"); w(";WIDTH:0.45")
     ext(130, 10, vpm, 13333 if fast_flow else 6000)
@@ -3434,6 +5000,10 @@ def make_gcode(path, material="ASA", brim=0, slowdown=8, fast_flow=True, fast_tr
         for x in range(23, 66, 9):
             travel(x, 40)
             ext(x, 60, vpm, 6000)
+    if bridge <= 10:  # clean files: something below the short bridge
+        w(";TYPE:Internal infill")
+        travel(20, 50)
+        ext(20 + bridge, 50, vpm, 6000)
     # layer 3: a bridge line
     layer(3, 0.6)
     w(";TYPE:Bridge infill"); w(";WIDTH:0.45")
@@ -3502,8 +5072,8 @@ def offline_risk():
     make_gcode(risky)
     r = m.gcode_risk_report(risky)
     f = {x["rule"]: x for x in r["findings"]}
-    check("risk: all six rules fire", set(f) == {"volumetric_flow", "machine_feedrate", "machine_acceleration",
-                                                 "warping", "bridges", "layer_time"}, sorted(f))
+    check("risk: all seven rules fire", set(f) == {"volumetric_flow", "machine_feedrate", "machine_acceleration",
+                                                 "warping", "bridges", "layer_time", "mid_air"}, sorted(f))
     check("risk: flow 20 > 15 at layer 2", f["volumetric_flow"]["worst"]["layer"] == 2
           and f["volumetric_flow"]["worst"]["flow_mm3_s"] == 20.0 and f["volumetric_flow"]["severity"] == "high",
           f.get("volumetric_flow"))
